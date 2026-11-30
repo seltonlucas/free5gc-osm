@@ -1,0 +1,5 @@
+# Bitnami removed the versioned tags from docker.io/bitnami/mongodb.
+# The same tag is still published under bitnamilegacy.
+mongodb:
+  image:
+    repository: bitnamilegacy/mongodb
