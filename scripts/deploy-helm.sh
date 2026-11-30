@@ -3,7 +3,7 @@
 # Usage: scripts/deploy-helm.sh [release] [namespace]
 # Env:   MASTER_IF  interface used as ipvlan master (default: the default-route interface)
 #        CHART      chart archive (default: packages/free5gc-1.1.7.tgz)
-#        HELM, KUBECTL  commands (default: sudo microk8s helm3 / kubectl)
+#        HELM, KUBECTL  commands (default: microk8s helm3, enabled on demand / microk8s kubectl)
 #        WAIT_S     seconds to wait for all pods to be ready (default 900, 0 = do not wait)
 set -euo pipefail
 
@@ -11,7 +11,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 release=${1:-free5gc}
 namespace=${2:-free5gc}
 chart=${CHART:-$root/packages/free5gc-1.1.7.tgz}
-helm=${HELM:-sudo microk8s helm3}
+helm=${HELM:-}
+if [ -z "$helm" ]; then
+  sudo microk8s enable helm3 >/dev/null
+  helm="sudo microk8s helm3"
+fi
 kubectl=${KUBECTL:-sudo microk8s kubectl}
 wait_s=${WAIT_S:-900}
 iface=${MASTER_IF:-$(ip -o route show default | awk '{print $5; exit}')}
