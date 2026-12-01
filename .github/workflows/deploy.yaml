@@ -1,22 +1,325 @@
 name: Deploy functions
+run-name: ODIM-${{ inputs.experiment_id || github.event.client_payload.experiment_id || format('odim-{0}', github.run_id) }}
 on:
   workflow_dispatch:
+    inputs:
+      cluster_ip:
+        required: true
+        type: string
+      cluster_name:
+        required: true
+        type: string
+      config_base64:
+        required: true
+        type: string
+      experiment_id:
+        required: false
+        type: string
+      minimum_ready_nodes:
+        required: false
+        type: number
+        default: 1
+      readiness_timeout_s:
+        required: false
+        type: number
+        default: 900
+      cluster_user:
+        required: false
+        type: string
+        default: packer
+      upstream_run_id:
+        required: false
+        type: string
+      upstream_run_attempt:
+        required: false
+        type: string
   repository_dispatch:
     types: [ondemand]
+permissions:
+  contents: read
+
 jobs:
   ondemand-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 65
     steps:
-      - name: Deploy functions
-        uses: appleboy/ssh-action@v1.1.0
+      # ============================================
+      # INÍCIO - Capturar timestamp inicial
+      # ============================================
+      - name: Start Timer
+        id: start-timer
+        run: |
+          echo "start_time=$(date +%s)" >> $GITHUB_OUTPUT
+          echo "Workflow started at: $(date '+%Y-%m-%d %H:%M:%S')"
+      
+      # ============================================
+      # SETUP
+      # ============================================
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Validate and normalize event
+        run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" context p2
+
+      - name: Checkpoint - Checkout
+        run: |
+          START_TIME=${{ steps.start-timer.outputs.start_time }}
+          NOW=$(date +%s)
+          ELAPSED=$((NOW - START_TIME))
+          echo "Checkout completed in ${ELAPSED}s"
+
+      - name: Configure SSH
+        run: |
+          START=$(date +%s)
+          # The NBI password, the bearer token and the cluster credentials travel over these hops: the host keys must be pinned.
+          if [ -z "$KNOWN_HOSTS" ]; then
+            echo "ODIM_KNOWN_HOSTS (a repository variable or secret with the public host keys of the jump host and the OSM host) is required" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh/
+          chmod 700 ~/.ssh
+          umask 077
+          printf "%s\n" "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf "%s\n" "$SSH_KEY" > ~/.ssh/proxy.key
+          printf "%s\n" "$OSM_KEY" > ~/.ssh/osm.key
+          CLUSTER_VIA=proxy
+          if [ -n "$QEMU_HOST" ]; then
+            # The jump host only forwards to the libvirt host and the OSM host; cluster VMs are reached through a second hop.
+            printf "%s\n" "$QEMU_KEY" > ~/.ssh/qemu.key
+            CLUSTER_VIA=qemu
+          fi
+          cat >>~/.ssh/config <<END
+          Host proxy
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/proxy.key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            Port $SSH_PORT
+          Host osm
+            HostName $OSM_HOST
+            User $OSM_SSH_USER
+            IdentityFile ~/.ssh/osm.key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ProxyJump proxy
+          END
+          if [ -n "$QEMU_HOST" ]; then
+            cat >>~/.ssh/config <<END
+          Host qemu
+            HostName $QEMU_HOST
+            User $QEMU_USER
+            IdentityFile ~/.ssh/qemu.key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ProxyJump proxy
+          END
+          fi
+          cat >>~/.ssh/config <<END
+          Host cluster
+            HostName $CLUSTER_HOST
+            User $CLUSTER_USER
+            StrictHostKeyChecking accept-new
+            UserKnownHostsFile ~/.ssh/known_hosts_cluster
+            ProxyJump $CLUSTER_VIA
+          END
+          echo "ODIM_SSH_VIA=$CLUSTER_VIA" >> "$GITHUB_ENV"
+          if [ -n "$CLUSTER_SSH_KEY" ]; then
+            printf "%s\n" "$CLUSTER_SSH_KEY" > ~/.ssh/cluster.key
+            echo "ODIM_SSH_IDENTITY=$HOME/.ssh/cluster.key" >> "$GITHUB_ENV"
+          fi
+          END=$(date +%s)
+          echo "SSH config: $((END - START))s"
+        env:
+          SSH_USER: ${{ secrets.PROXY_USERNAME }}
+          SSH_KEY: ${{ secrets.SSH_PROXY_KEY }}
+          SSH_HOST: ${{ secrets.PROXY_HOST }}
+          SSH_PORT: ${{ secrets.PROXY_PORT }}
+          OSM_SSH_USER: ${{ secrets.USERNAME }}
+          OSM_HOST: ${{ secrets.HOST }}
+          OSM_KEY: ${{ secrets.KEY }}
+          QEMU_USER: ${{ secrets.QEMU_USERNAME }}
+          QEMU_HOST: ${{ secrets.QEMU_HOST }}
+          QEMU_KEY: ${{ secrets.QEMU_SSH_KEY }}
+          CLUSTER_HOST: ${{ env.ODIM_CLUSTER_IP }}
+          CLUSTER_USER: ${{ env.ODIM_CLUSTER_USER }}
+          CLUSTER_SSH_KEY: ${{ secrets.CLUSTER_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS }}
+
+      - name: Install sshpass
+        run: |
+          sudo apt-get install -y sshpass
+
+      - name: Wait for Kubernetes readiness before OSM mutations
+        id: cluster-ready
+        env:
+          SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
+        run: >-
+          python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json"
+          gate --report metrics/cluster-readiness.json
+
+      - name: Retrieve OSM token
+        run: python3 -m scripts.odim_osm login
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_USER: ${{ secrets.OSM_USER }}
+          OSM_PASSWORD: ${{ secrets.OSM_PASSWORD }}
+          OSM_PROJECT: ${{ secrets.OSM_PROJECT }}
+
+      - name: Onboard Helm repository and descriptors
+        id: onboard
+        run: |
+          START=$(date +%s)
+          python3 -m scripts.odim_osm onboard --repo-name free5gc --repo-url https://seltonlucas.github.io/free5gc-osm/packages --descriptor-dir free5gc/free5gc
+          echo "onboard_duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
+
+      - name: Create dummy vim
+        id: vim-register
+        run: |
+          START=$(date +%s)
+          python3 -m scripts.odim_osm vim --name "$VIM_NAME"
+          DURATION=$(( $(date +%s) - START ))
+          echo "vim_duration=${DURATION}" >> "$GITHUB_OUTPUT"
+          echo "VIM registration: ${DURATION}s"
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
+          VIM_NAME: ${{ env.ODIM_CLUSTER_NAME }}
+
+      - name: Retrieve kubeconfig
+        id: kubeconfig
+        env:
+          SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
+        run: |
+          START=$(date +%s)
+          python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" kubeconfig --output "$HOME/kubeconfig"
+          END=$(date +%s)
+          echo "kubeconfig_duration=$((END - START))" >> "$GITHUB_OUTPUT"
+
+      - name: Register cluster
+        id: k8s-register
+        run: |
+          START=$(date +%s)
+          python3 -m scripts.odim_osm cluster --name "$CLUSTER_NAME" --vim-id "$VIM_ID" --kubeconfig "$HOME/kubeconfig"
+          DURATION=$(( $(date +%s) - START ))
+          echo "k8s_duration=${DURATION}" >> "$GITHUB_OUTPUT"
+          echo "K8s cluster registration: ${DURATION}s"
+          sleep 60
+        env:
+          CLUSTER_NAME: ${{ env.ODIM_CLUSTER_NAME }}
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
+          VIM_ID: ${{ env.VIM_ID }}
+
+      - name: Write config from base64 input
+        id: config-prep
+        run: |
+          START=$(date +%s)
+          python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" config --output config5gc.yaml
+          END=$(date +%s)
+          echo "config_duration=$((END - START))" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy free5gc
+        id: ns-deploy
+        run: |
+          START=$(date +%s)
+          python3 -m scripts.odim_osm ns-create --config config5gc.yaml --vim-id "$VIM_ID" --nsd-id "$NSD_ID"
+          DURATION=$(( $(date +%s) - START ))
+          echo "ns_create_duration=${DURATION}" >> "$GITHUB_OUTPUT"
+          echo "NS creation: ${DURATION}s"
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
+          VIM_ID: ${{ env.VIM_ID }}
+          NSD_ID: ${{ env.NSD_ID }}
+
+      - name: Monitor NS readiness with structured OSM state
+        id: ns-monitor
+        run: >-
+          python3 -m scripts.odim_ns --context "$RUNNER_TEMP/odim-context.json"
+          --id "$NS_INSTANCE_ID" --hostname "$OSM_HOSTNAME"
+          --report metrics/ns-readiness.json
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          NS_INSTANCE_ID: ${{ env.NS_INSTANCE_ID }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+
+      # ============================================
+      # VALIDAÇÃO
+      # ============================================
+      - name: Inspect deployment pods (not a functional 5G probe)
+        env:
+          SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
+        run: |
+          if [[ -n "${ODIM_SSH_IDENTITY:-}" ]]; then
+            SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -i "$ODIM_SSH_IDENTITY" cluster)
+          else
+            SSH=(sshpass -e ssh -o ConnectTimeout=10 -o NumberOfPasswordPrompts=1 cluster)
+          fi
+          "${SSH[@]}" "sudo -n microk8s.kubectl --request-timeout=10s get pods -A"
+
+      # ============================================
+      # RESUMO FINAL
+      # ============================================
+      - name: Upload cluster readiness evidence
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          host: ${{ secrets.HOST }}
-          username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.KEY }}
-          script_stop: true
-          proxy_host: ${{ secrets.PROXY_HOST }}
-          proxy_username: ${{ secrets.PROXY_USERNAME }}
-          proxy_key: ${{ secrets.SSH_PROXY_KEY }}
-          proxy_port: ${{ secrets.PROXY_PORT }}
-          script: |
-            ${{ secrets.EXEC_SCRIPT }} ${{ github.event.client_payload.args }}
+          name: readiness-${{ github.run_id }}-${{ github.run_attempt }}
+          path: metrics/*.json
+          if-no-files-found: warn
+
+      - name: Performance Summary
+        if: always()
+        run: |
+          START_TIME=${{ steps.start-timer.outputs.start_time }}
+          END_TIME=$(date +%s)
+          TOTAL_DURATION=$((END_TIME - START_TIME))
+          
+          echo "========================================"
+          echo "   OSM PIPELINE PERFORMANCE REPORT"
+          echo "========================================"
+          echo ""
+          echo "VIM Registration:    ${{ steps.vim-register.outputs.vim_duration }}s"
+          echo "Kubeconfig Gen:      ${{ steps.kubeconfig.outputs.kubeconfig_duration }}s"
+          echo "K8s Registration:    ${{ steps.k8s-register.outputs.k8s_duration }}s"
+          echo "Config Preparation:  ${{ steps.config-prep.outputs.config_duration }}s"
+          echo "NS Creation:         ${{ steps.ns-deploy.outputs.ns_create_duration }}s"
+          echo "NS Monitoring:       ${{ steps.ns-monitor.outputs.ns_monitor_duration }}s"
+          echo ""
+          echo "TOTAL PIPELINE:      ${TOTAL_DURATION}s (~$((TOTAL_DURATION / 60))m)"
+          echo "========================================"
+          
+          # Salvar em artifact
+          cat > performance_report_osm.txt <<EOF
+          OSM Pipeline Performance Report
+          Execution Date: $(date '+%Y-%m-%d %H:%M:%S')
+          Cluster: ${ODIM_CLUSTER_NAME}
+          Cluster IP: ${ODIM_CLUSTER_IP}
+          
+          Timings:
+          - VIM Registration:    ${{ steps.vim-register.outputs.vim_duration }}s
+          - Kubeconfig Gen:      ${{ steps.kubeconfig.outputs.kubeconfig_duration }}s
+          - K8s Registration:    ${{ steps.k8s-register.outputs.k8s_duration }}s
+          - Config Preparation:  ${{ steps.config-prep.outputs.config_duration }}s
+          - NS Creation:         ${{ steps.ns-deploy.outputs.ns_create_duration }}s
+          - NS Monitoring:       ${{ steps.ns-monitor.outputs.ns_monitor_duration }}s
+          
+          Total: ${TOTAL_DURATION}s (~$((TOTAL_DURATION / 60))m)
+          EOF
+      
+      - name: Upload Performance Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-report-osm
+          path: performance_report_osm.txt
