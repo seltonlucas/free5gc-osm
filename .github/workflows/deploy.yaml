@@ -161,7 +161,7 @@ jobs:
       - name: Retrieve OSM token
         run: python3 -m scripts.odim_osm login
         env:
-          OSM_HOSTNAME: 10.7.230.201.nip.io
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_USER: ${{ secrets.OSM_USER }}
           OSM_PASSWORD: ${{ secrets.OSM_PASSWORD }}
@@ -174,7 +174,7 @@ jobs:
           python3 -m scripts.odim_osm onboard --repo-name free5gc --repo-url https://seltonlucas.github.io/free5gc-osm/packages --descriptor-dir free5gc/free5gc
           echo "onboard_duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
         env:
-          OSM_HOSTNAME: 10.7.230.201.nip.io
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
 
@@ -187,7 +187,7 @@ jobs:
           echo "vim_duration=${DURATION}" >> "$GITHUB_OUTPUT"
           echo "VIM registration: ${DURATION}s"
         env:
-          OSM_HOSTNAME: 10.7.230.201.nip.io
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_NAME: ${{ env.ODIM_CLUSTER_NAME }}
@@ -213,7 +213,7 @@ jobs:
           sleep 60
         env:
           CLUSTER_NAME: ${{ env.ODIM_CLUSTER_NAME }}
-          OSM_HOSTNAME: 10.7.230.201.nip.io
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_ID: ${{ env.VIM_ID }}
@@ -235,7 +235,7 @@ jobs:
           echo "ns_create_duration=${DURATION}" >> "$GITHUB_OUTPUT"
           echo "NS creation: ${DURATION}s"
         env:
-          OSM_HOSTNAME: 10.7.230.201.nip.io
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_ID: ${{ env.VIM_ID }}
@@ -248,7 +248,7 @@ jobs:
           --id "$NS_INSTANCE_ID" --hostname "$OSM_HOSTNAME"
           --report metrics/ns-readiness.json
         env:
-          OSM_HOSTNAME: 10.7.230.201.nip.io
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           NS_INSTANCE_ID: ${{ env.NS_INSTANCE_ID }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}

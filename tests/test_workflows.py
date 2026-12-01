@@ -161,6 +161,14 @@ class NBIAccessTests(unittest.TestCase):
             self.assertNotIn("OSM_PASSWORD", part, block)
             self.assertIn("OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}", part, block)
 
+    def test_every_nbi_call_targets_the_published_nbi_host(self):
+        # OSM 20 routes by host name: only nbi.<address>.nip.io reaches the NBI, the bare name reaches the default 404 backend.
+        import re
+        values = re.findall(r"OSM_HOSTNAME: (\S+)", self.workflow())
+        self.assertGreaterEqual(len(values), 6)
+        for value in values:
+            self.assertRegex(value, r"^nbi\.[0-9.]+\.nip\.io$")
+
     def test_the_nsd_is_resolved_from_the_onboarded_descriptor_not_hard_coded(self):
         text = self.workflow()
         self.assertNotRegex(text, r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
