@@ -25,6 +25,8 @@ PATH = re.compile(r"/osm/[A-Za-z0-9_./?=&%-]{1,300}")
 VNFD_PATH = "/osm/vnfpkgm/v1/vnf_packages"
 NSD_PATH = "/osm/nsd/v1/ns_descriptors"
 SAFE_ENV = ("PATH", "HOME", "LANG", "SSH_AUTH_SOCK")
+POLL_SECONDS = 5
+_sleep = time.sleep
 
 
 class NBIError(Exception):
@@ -217,6 +219,198 @@ def create_ns(nbi, token, nsd_uuid, vim_id, config, ns_name="free5gc"):
     return _created_id("NS creation", *nbi.call("POST", "/osm/nslcm/v1/ns_instances_content", token, body))
 
 
+def _read_descriptor(directory, suffix):
+    names = sorted(name for name in os.listdir(directory) if name.endswith(suffix))
+    if len(names) != 1:
+        raise ValueError("expected exactly one *" + suffix + " in " + directory)
+    with open(os.path.join(directory, names[0]), encoding="utf-8", newline="") as stream:
+        return stream.read()
+
+
+def _all(nbi, token, path):
+    status, text = nbi.call("GET", path, token)
+    if status != 200:
+        raise _fail("listing", status, text)
+    data = _json(text)
+    if not isinstance(data, list):
+        raise NBIError("listing answered with an unexpected shape")
+    return [row for row in data if isinstance(row, dict)]
+
+
+def _identifier(row):
+    value = row.get("_id") if isinstance(row, dict) else None
+    if not isinstance(value, str) or not UUID.fullmatch(value):
+        raise NBIError("the NBI returned an object without a usable identifier")
+    return value
+
+
+def _one(nbi, token, path, field, value, label):
+    found = _list(nbi, token, path, field, value)
+    if len(found) > 1:
+        raise NBIError("more than one " + label + " is named " + value + ": refusing to guess which to remove")
+    if not found:
+        return None
+    _identifier(found[0])
+    return found[0]
+
+
+def _gone(nbi, token, path, identifier):
+    status, text = nbi.call("GET", path + "/" + identifier, token)
+    if status == 404:
+        return True
+    if status != 200:
+        raise _fail("lookup", status, text)
+    return False
+
+
+def _wait_gone(nbi, token, path, identifier, wait):
+    for _ in range(max(1, int(wait // POLL_SECONDS))):
+        if _gone(nbi, token, path, identifier):
+            return True
+        _sleep(POLL_SECONDS)
+    return _gone(nbi, token, path, identifier)
+
+
+def _delete(nbi, token, path, force=False):
+    return nbi.call("DELETE", path + ("?FORCE=true" if force else ""), token)
+
+
+NS_PATH = "/osm/nslcm/v1/ns_instances"
+NS_CONTENT = "/osm/nslcm/v1/ns_instances_content"
+VIM_PATH = "/osm/admin/v1/vim_accounts"
+CLUSTER_PATH = "/osm/admin/v1/k8sclusters"
+REPO_PATH = "/osm/admin/v1/k8srepos"
+ACCEPTED = (200, 202, 204)
+
+
+def plan_teardown(nbi, token, cluster_name, descriptor_dir=None, repo_name=None):
+    """Everything that belongs to one cluster name: its NS instances, the cluster, the VIM, and optionally the shared catalogue."""
+    if not NAME.fullmatch(cluster_name) or (repo_name is not None and not NAME.fullmatch(repo_name)):
+        raise ValueError("invalid name")
+    vim = _one(nbi, token, VIM_PATH, "name", cluster_name, "VIM account")
+    cluster = _one(nbi, token, CLUSTER_PATH, "name", cluster_name, "Kubernetes cluster")
+    instances = [row for row in _all(nbi, token, NS_PATH) if vim and row.get("datacenter") == _identifier(vim)]
+    for row in instances:
+        _identifier(row)
+    plan = {"ns": instances, "cluster": cluster, "vim": vim, "nsd": None, "vnfd": None, "repo": None}
+    if descriptor_dir:
+        plan["nsd"] = _one(nbi, token, NSD_PATH, "id", descriptor_id(_read_descriptor(descriptor_dir, "_nsd.yaml"), "nsd"), "NS descriptor")
+        plan["vnfd"] = _one(nbi, token, VNFD_PATH, "id", descriptor_id(_read_descriptor(descriptor_dir, "_vnfd.yaml"), "vnfd"), "VNF descriptor")
+    if repo_name:
+        plan["repo"] = _one(nbi, token, REPO_PATH, "name", repo_name, "Helm repository")
+    return plan
+
+
+def describe_plan(plan):
+    lines = []
+    for row in plan["ns"]:
+        lines.append("NS instance     " + _identifier(row) + "  name=" + str(row.get("name")) + " state=" + str(row.get("nsState")) + "  -> terminate and remove")
+    if plan["cluster"]:
+        lines.append("K8s cluster     " + _identifier(plan["cluster"]) + "  name=" + str(plan["cluster"].get("name")) + "  -> delete")
+    if plan["vim"]:
+        lines.append("VIM account     " + _identifier(plan["vim"]) + "  name=" + str(plan["vim"].get("name")) + "  -> delete")
+    for key, label in (("nsd", "NS descriptor   "), ("vnfd", "VNF descriptor  "), ("repo", "Helm repository ")):
+        if plan[key]:
+            lines.append(label + _identifier(plan[key]) + "  -> delete (kept if still in use)")
+    return lines
+
+
+def remove_ns(nbi, token, row, wait, force):
+    identifier = _identifier(row)
+    if row.get("nsState") == "NOT_INSTANTIATED":
+        status, text = _delete(nbi, token, NS_CONTENT + "/" + identifier)
+        if status not in ACCEPTED + (404,):
+            raise _fail("NS " + identifier + " removal", status, text)
+        return "removed"
+    status, text = nbi.call("POST", NS_PATH + "/" + identifier + "/terminate", token, json.dumps({"autoremove": True}))
+    if status == 404:
+        return "already gone"
+    if status in (200, 201, 202, 204):
+        if _wait_gone(nbi, token, NS_PATH, identifier, wait):
+            return "terminated"
+        reason = "termination did not finish within " + str(wait) + " s"
+    else:
+        reason = _fail("terminate", status, text).args[0]
+    if not force:
+        raise NBIError("NS " + identifier + ": " + reason + "; rerun with --force to delete the record anyway")
+    status, text = _delete(nbi, token, NS_CONTENT + "/" + identifier, force=True)
+    if status not in ACCEPTED + (404,):
+        raise _fail("NS " + identifier + " forced removal", status, text)
+    if not _wait_gone(nbi, token, NS_PATH, identifier, wait):
+        raise NBIError("NS " + identifier + " is still present after a forced removal")
+    return "force-removed (" + reason + ")"
+
+
+def remove_object(nbi, token, label, path, identifier, wait, force):
+    status, text = _delete(nbi, token, path + "/" + identifier)
+    forced = False
+    if status not in ACCEPTED + (404,):
+        if not force:
+            raise NBIError(_fail("delete " + label + " " + identifier, status, text).args[0] + "; rerun with --force to override")
+        status, text = _delete(nbi, token, path + "/" + identifier, force=True)
+        forced = True
+        if status not in ACCEPTED + (404,):
+            raise _fail("forced delete of " + label + " " + identifier, status, text)
+    if status == 404:
+        return "already gone"
+    if not _wait_gone(nbi, token, path, identifier, wait):
+        raise NBIError(label + " " + identifier + " is still present after " + str(wait) + " s")
+    return "force-removed" if forced else "removed"
+
+
+def remove_catalogue_item(nbi, token, label, path, identifier):
+    status, text = _delete(nbi, token, path + "/" + identifier)
+    if status == 409:
+        return "kept (still in use)"
+    if status not in ACCEPTED + (404,):
+        raise _fail("delete " + label + " " + identifier, status, text)
+    return "removed" if status != 404 else "already gone"
+
+
+def teardown(nbi, token, cluster_name, apply=False, force=False, wait=300, descriptor_dir=None, repo_name=None, out=print):
+    plan = plan_teardown(nbi, token, cluster_name, descriptor_dir, repo_name)
+    lines = describe_plan(plan)
+    if not lines:
+        out("nothing to remove for cluster " + cluster_name)
+        return
+    out(("Teardown plan for " if apply else "DRY RUN (nothing is changed; add --apply). Plan for ") + "cluster " + cluster_name + ":")
+    for line in lines:
+        out("  " + line)
+    if not apply:
+        return
+    for row in plan["ns"]:
+        out("NS " + _identifier(row) + ": " + remove_ns(nbi, token, row, wait, force))
+    if plan["cluster"]:
+        out("cluster " + _identifier(plan["cluster"]) + ": " + remove_object(nbi, token, "Kubernetes cluster", CLUSTER_PATH, _identifier(plan["cluster"]), wait, force))
+    if plan["vim"]:
+        out("VIM " + _identifier(plan["vim"]) + ": " + remove_object(nbi, token, "VIM account", VIM_PATH, _identifier(plan["vim"]), wait, force))
+    kept = False
+    for key, label, path in (("nsd", "NS descriptor", NSD_PATH + "_content"), ("vnfd", "VNF descriptor", VNFD_PATH + "_content"), ("repo", "Helm repository", REPO_PATH)):
+        if plan[key]:
+            if key == "repo" and kept:
+                out(label + " " + _identifier(plan[key]) + ": kept (the descriptors that remain use it)")
+                continue
+            outcome = remove_catalogue_item(nbi, token, label, path, _identifier(plan[key]))
+            kept = kept or outcome.startswith("kept")
+            out(label + " " + _identifier(plan[key]) + ": " + outcome)
+    left = describe_plan(plan_teardown(nbi, token, cluster_name))
+    if left:
+        raise NBIError("objects of cluster " + cluster_name + " are still present after the teardown: " + "; ".join(left))
+    out("teardown of cluster " + cluster_name + " complete")
+
+
+def inventory(nbi, token, out=print):
+    for label, path, fields in (
+        ("VIM accounts", VIM_PATH, ("name",)), ("K8s clusters", CLUSTER_PATH, ("name", "vim_account")),
+        ("NS instances", NS_PATH, ("name", "nsState", "datacenter")), ("NS descriptors", NSD_PATH, ("id",)),
+        ("VNF descriptors", VNFD_PATH, ("id",)), ("Helm repositories", REPO_PATH, ("name", "url")),
+    ):
+        rows = _all(nbi, token, path)
+        out(label + " (" + str(len(rows)) + ")")
+        for row in rows:
+            out("  " + _identifier(row) + "  " + "  ".join(key + "=" + str(row.get(key)) for key in fields if row.get(key) is not None))
+
+
 def write_env(name, value, environ):
     """Append NAME=value to the GitHub environment file. Values are restricted to a safe alphabet (no newlines)."""
     if not ENV_KEY.fullmatch(name) or not isinstance(value, str) or not ENV_VALUE.fullmatch(value):
@@ -243,6 +437,8 @@ def main(argv=None, runner=run_bounded, environ=None):
     cluster = commands.add_parser("cluster"); cluster.add_argument("--name", required=True); cluster.add_argument("--vim-id", required=True); cluster.add_argument("--kubeconfig", required=True)
     pack = commands.add_parser("onboard"); pack.add_argument("--repo-name", required=True); pack.add_argument("--repo-url", required=True); pack.add_argument("--descriptor-dir", required=True)
     ns = commands.add_parser("ns-create"); ns.add_argument("--config", required=True); ns.add_argument("--vim-id", required=True); ns.add_argument("--nsd-id", required=True); ns.add_argument("--ns-name", default="free5gc")
+    tear = commands.add_parser("teardown"); tear.add_argument("--cluster-name", required=True); tear.add_argument("--apply", action="store_true"); tear.add_argument("--force", action="store_true"); tear.add_argument("--wait", type=int, default=300); tear.add_argument("--descriptor-dir"); tear.add_argument("--repo-name")
+    commands.add_parser("inventory")
     args = parser.parse_args(argv)
     secrets = [environ.get("OSM_PASSWORD", ""), environ.get("OSM_TOKEN", "")]
     started = time.monotonic()
@@ -276,6 +472,14 @@ def main(argv=None, runner=run_bounded, environ=None):
                 print(kind + " " + descriptor_id(text, kind) + ": " + state + " (" + identifier + ")")
                 if kind == "nsd":
                     write_env("NSD_ID", identifier, environ)
+        elif args.command == "teardown":
+            if not 1 <= args.wait <= 3600:
+                raise ValueError("--wait must be between 1 and 3600 seconds")
+            if not NAME.fullmatch(args.cluster_name):
+                raise ValueError("invalid cluster name")
+            teardown(nbi, token, args.cluster_name, args.apply, args.force, args.wait, args.descriptor_dir, args.repo_name)
+        elif args.command == "inventory":
+            inventory(nbi, token)
         elif args.command == "ns-create":
             import yaml
             with open(args.config, encoding="utf-8") as stream:
