@@ -162,7 +162,7 @@ jobs:
         run: python3 -m scripts.odim_osm login
         env:
           OSM_HOSTNAME: 10.7.230.201.nip.io
-          OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_USER: ${{ secrets.OSM_USER }}
           OSM_PASSWORD: ${{ secrets.OSM_PASSWORD }}
           OSM_PROJECT: ${{ secrets.OSM_PROJECT }}
@@ -175,7 +175,7 @@ jobs:
           echo "onboard_duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
         env:
           OSM_HOSTNAME: 10.7.230.201.nip.io
-          OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
 
       - name: Create dummy vim
@@ -188,7 +188,7 @@ jobs:
           echo "VIM registration: ${DURATION}s"
         env:
           OSM_HOSTNAME: 10.7.230.201.nip.io
-          OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_NAME: ${{ env.ODIM_CLUSTER_NAME }}
 
@@ -214,7 +214,7 @@ jobs:
         env:
           CLUSTER_NAME: ${{ env.ODIM_CLUSTER_NAME }}
           OSM_HOSTNAME: 10.7.230.201.nip.io
-          OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_ID: ${{ env.VIM_ID }}
 
@@ -236,7 +236,7 @@ jobs:
           echo "NS creation: ${DURATION}s"
         env:
           OSM_HOSTNAME: 10.7.230.201.nip.io
-          OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_ID: ${{ env.VIM_ID }}
           NSD_ID: ${{ env.NSD_ID }}
@@ -251,7 +251,7 @@ jobs:
           OSM_HOSTNAME: 10.7.230.201.nip.io
           NS_INSTANCE_ID: ${{ env.NS_INSTANCE_ID }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
-          OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
 
       # ============================================
       # VALIDAÇÃO

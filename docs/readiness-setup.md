@@ -35,7 +35,7 @@ The existing proxy, QEMU-host and OSM secrets remain necessary. Additional confi
 | SSH host keys | repository variable (or secret) `ODIM_KNOWN_HOSTS`: the public host keys (known_hosts format, hashed entries are fine) of the jump host and the OSM host. Required: the workflow refuses to start without it |
 | Second hop to cluster VMs | optional secrets `QEMU_HOST`, `QEMU_USERNAME`, `QEMU_SSH_KEY` (the libvirt host and its restricted CI key). When set, cluster VMs are reached through it (`ODIM_SSH_VIA=qemu`); otherwise through the jump host directly |
 | OSM host account | `HOST`, `USERNAME`, `KEY`: an unprivileged account on the OSM host whose home and `authorized_keys` it cannot modify |
-| NBI credentials | secrets `OSM_USER`, `OSM_PASSWORD`, `OSM_PROJECT`; variable `OSM_CA_FILE` (see below) |
+| NBI credentials | secrets `OSM_USER`, `OSM_PASSWORD`, `OSM_PROJECT`; variable `OSM_CA_FILE` (optional, default `/usr/local/share/osm20/osm201-ca.crt`; see below) |
 
 Prefer a dedicated token or GitHub App installation with the minimum necessary access. Fine-grained dispatch authorization requires Actions write permission in the target repository. The personal token used by the agent for commits was not copied into CI secrets. Do not assume the source repository GITHUB_TOKEN is authorized to another repository.
 

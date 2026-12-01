@@ -10,7 +10,7 @@ class WorkflowWiringTests(unittest.TestCase):
         if not path.exists():
             self.skipTest("P2 workflow not in this repository")
         monitor = path.read_text().split("id: ns-monitor", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("OSM_CA_FILE: " + chr(36) + "{{ vars.OSM_CA_FILE }}", monitor)
+        self.assertIn("OSM_CA_FILE: " + chr(36) + "{{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}", monitor)
 
     def test_p1_dispatch_is_after_the_readiness_gate_and_explicitly_guarded(self):
         path = ROOT / ".github/workflows/ondemand.yaml"
@@ -159,7 +159,7 @@ class NBIAccessTests(unittest.TestCase):
         for block in ["Onboard Helm repository", "Create dummy vim", "Register cluster", "Deploy free5gc"]:
             part = text.split("name: " + block, 1)[1].split("      - name:", 1)[0]
             self.assertNotIn("OSM_PASSWORD", part, block)
-            self.assertIn("OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}", part, block)
+            self.assertIn("OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}", part, block)
 
     def test_the_nsd_is_resolved_from_the_onboarded_descriptor_not_hard_coded(self):
         text = self.workflow()
