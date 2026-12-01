@@ -32,16 +32,28 @@ The existing proxy, QEMU-host and OSM secrets remain necessary. Additional confi
 | P1 and P2 SSH gate | `CLUSTER_PASSWORD` or `CLUSTER_SSH_KEY` in each repository running the corresponding pipeline |
 | Image login user | `cluster_user`, default `packer`; probe commands require non-interactive sudo |
 | Automatic P1-to-P2 dispatch | `FREE5GC_DISPATCH_TOKEN`, authorized to create workflow_dispatch in the target repository |
+| SSH host keys | repository variable `ODIM_KNOWN_HOSTS`: the public host keys (known_hosts format, hashed entries are fine) of the jump host and the OSM host. Required: the workflow refuses to start without it |
+| Second hop to cluster VMs | optional secrets `QEMU_HOST`, `QEMU_USERNAME`, `QEMU_SSH_KEY` (the libvirt host and its restricted CI key). When set, cluster VMs are reached through it (`ODIM_SSH_VIA=qemu`); otherwise through the jump host directly |
+| OSM host account | `HOST`, `USERNAME`, `KEY`: an unprivileged account on the OSM host whose home and `authorized_keys` it cannot modify |
+| NBI credentials | secrets `OSM_USER`, `OSM_PASSWORD`, `OSM_PROJECT`; variable `OSM_CA_FILE` (see below) |
 
 Prefer a dedicated token or GitHub App installation with the minimum necessary access. Fine-grained dispatch authorization requires Actions write permission in the target repository. The personal token used by the agent for commits was not copied into CI secrets. Do not assume the source repository GITHUB_TOKEN is authorized to another repository.
 
 The optional key is written only on the runner with restricted permissions. The gate passes the password through SSHPASS, not a process argument. The kubeconfig is retrieved as JSON, kept at mode 0600 and excluded from metrics artifacts.
 
-### TLS trust for the new monitor
+### NBI access, TLS trust and onboarding
 
-The NS monitor validates the HTTPS certificate using the remote osm host trust store. For a private CA, set repository variable `OSM_CA_FILE` to an absolute path to a CA file already present on that host. This is a path, not certificate contents. Relative paths and control characters are rejected, with no insecure fallback. This change did not install a CA in the laboratory.
+All OSM NBI calls (`scripts/odim_osm.py` and the NS monitor) are executed on the OSM host over SSH by `curl` that verifies the NBI certificate against the CA file named by repository variable `OSM_CA_FILE`: an absolute path to a CA file already present on that host (a path, not certificate contents). There is no insecure option: a missing or relative path is a configuration error, and a certificate that does not verify fails the step with curl exit 60.
 
-Legacy POST requests still use `curl -k`: this change does not resolve TLS security for the entire pipeline. Review those requests before use outside a controlled environment. The new curl monitor validates the HTTPS endpoint before sending its credential; the SSH transport also relies on the configured host-key trust policy.
+The NBI certificate must be valid for TLS **server** use (extended key usage `serverAuth`), otherwise curl rejects it even with the correct CA ("unsuitable certificate purpose"). The stock OSM 20 chart issues its certificates with `client auth` only; add `server auth` to the Certificate usages (cert-manager re-issues them with the same CA). A plain `openssl verify` does not check the purpose and will not show this problem; test with `curl --cacert`.
+
+Credentials, the bearer token, the kubeconfig and the descriptors are sent to curl on standard input as a curl configuration (`-K -`). They never appear on a command line and are not written to temporary files, on the runner or on the OSM host. The token is masked in the log and exported to later steps through the step environment.
+
+SSH host keys are pinned from `ODIM_KNOWN_HOSTS` (`StrictHostKeyChecking yes`); the workflow stops before using any key if the variable is empty. Cluster VMs are new on every run, so only their hop uses `accept-new`, with a separate known_hosts file.
+
+Before the NS is created the workflow onboards what the NS needs, idempotently (a second run changes nothing): the Helm repository named in the KDU chart reference (`free5gc`, `https://seltonlucas.github.io/free5gc-osm/packages`) and the VNFD/NSD found in `free5gc/free5gc`. The NS descriptor UUID is taken from OSM by descriptor id, not hard-coded: a fresh OSM has an empty catalogue and its UUIDs differ per installation. A Helm repository with the same name but a different URL is refused rather than changed.
+
+The pinned CA has a limited lifetime (cert-manager's default CA is valid for 90 days); refresh the file on the OSM host and the pin before it expires.
 
 P2 has a 65-minute job limit to accommodate individual wait deadlines, the legacy sleep and setup/finalization margin. Tests check this budget; it is not a measured laboratory duration.
 
