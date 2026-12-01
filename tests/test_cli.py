@@ -251,6 +251,26 @@ class CLITests(unittest.TestCase):
             self.assertEqual(json.loads(report.read_text())["status"], "disabled")
             post.assert_not_called()
 
+class SecondHopTests(unittest.TestCase):
+    def test_node_probes_use_the_configured_jump_alias(self):
+        from scripts import odim_ci, odim_guard
+        old = os.environ.pop("ODIM_SSH_VIA", None)
+        try:
+            self.assertEqual(odim_ci.ssh_via(), "proxy")
+            os.environ["ODIM_SSH_VIA"] = "qemu"
+            self.assertEqual(odim_ci.ssh_via(), "qemu")
+            with tempfile.NamedTemporaryFile() as key:
+                probe = odim_guard.SSHProbe("192.0.2.10", via=odim_ci.ssh_via(), identity=key.name)
+            self.assertEqual(probe.command[probe.command.index("-J") + 1], "qemu")
+        finally:
+            os.environ.pop("ODIM_SSH_VIA", None)
+            if old is not None:
+                os.environ["ODIM_SSH_VIA"] = old
+
+    def test_both_call_sites_pass_the_alias(self):
+        text = (ROOT / "scripts/odim_ci.py").read_text()
+        self.assertEqual(text.count("via=ssh_via()"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

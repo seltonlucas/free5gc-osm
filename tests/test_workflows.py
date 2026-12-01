@@ -65,8 +65,10 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("scripts.odim_ns", text, "structured NS monitor not wired")
         self.assertIn("metrics/ns-readiness.json", text)
         self.assertNotIn("STATUS_WORD", text)
-        headers = [line for line in text.splitlines() if "Authorization: Bearer" in line]
-        self.assertTrue(headers and all("${OSM_TOKEN}" in line for line in headers), "OSM requests must use the newly retrieved token")
+        self.assertIn("python3 -m scripts.odim_osm login", text)
+        for block in ["Onboard Helm repository and descriptors", "Create dummy vim", "Register cluster", "Deploy free5gc", "Monitor NS readiness"]:
+            part = text.split("name: " + block, 1)[1].split("      - name:", 1)[0]
+            self.assertIn("OSM_TOKEN: ${{ env.OSM_TOKEN }}", part, "OSM requests must use the newly retrieved token: " + block)
 
 
     def test_p2_job_budget_covers_configured_deadlines_and_finalization(self):
@@ -102,7 +104,7 @@ class WorkflowWiringTests(unittest.TestCase):
         path = ROOT / ".github/workflows/deploy.yaml"
         if not path.exists():
             self.skipTest("P2 workflow not in this repository")
-        summary = path.read_text().split("name: 📊 Performance Summary", 1)[1]
+        summary = path.read_text().split("name: Performance Summary", 1)[1]
         self.assertNotIn(chr(36) + "{{ env.ODIM_CLUSTER_IP }}", summary)
         self.assertNotIn(chr(36) + "{{ env.ODIM_CLUSTER_NAME }}", summary)
         self.assertIn(chr(36) + "{ODIM_CLUSTER_IP}", summary)
@@ -115,6 +117,54 @@ class WorkflowWiringTests(unittest.TestCase):
         text = path.read_text()
         for name, source in (("CLUSTER_HOST", "ODIM_CLUSTER_IP"), ("VIM_NAME", "ODIM_CLUSTER_NAME"), ("CLUSTER_NAME", "ODIM_CLUSTER_NAME")):
             self.assertIn(name + ": " + chr(36) + "{{ env." + source + " }}", text, "YAML env values must use Actions interpolation, not shell syntax")
+
+class NBIAccessTests(unittest.TestCase):
+    """The OSM NBI path must verify the certificate, keep secrets off command lines and pin the SSH host keys."""
+
+    def workflow(self):
+        path = ROOT / ".github/workflows/deploy.yaml"
+        if not path.exists():
+            self.skipTest("P2 workflow not in this repository")
+        return path.read_text()
+
+    def test_workflow_is_valid_yaml_with_the_expected_jobs(self):
+        import yaml
+        data = yaml.safe_load(self.workflow())
+        self.assertIn("ondemand-test", data["jobs"])
+        names = [step.get("name", "") for step in data["jobs"]["ondemand-test"]["steps"]]
+        for expected in ["Configure SSH", "Retrieve OSM token", "Onboard Helm repository and descriptors", "Create dummy vim", "Register cluster", "Deploy free5gc"]:
+            self.assertIn(expected, names)
+        self.assertLess(names.index("Retrieve OSM token"), names.index("Onboard Helm repository and descriptors"))
+        self.assertLess(names.index("Onboard Helm repository and descriptors"), names.index("Deploy free5gc"))
+
+    def test_certificate_verification_is_never_disabled(self):
+        text = self.workflow()
+        for forbidden in ["curl -k", "--insecure", "StrictHostKeyChecking no", "StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null"]:
+            self.assertNotIn(forbidden, text)
+        self.assertIn("StrictHostKeyChecking yes", text)
+
+    def test_host_keys_are_required_and_the_cluster_hop_may_use_a_second_jump(self):
+        text = self.workflow()
+        self.assertIn("vars.ODIM_KNOWN_HOSTS", text)
+        self.assertLess(text.index('if [ -z "$KNOWN_HOSTS" ]'), text.index("printf \"%s\\n\" \"$SSH_KEY\""))
+        self.assertIn("ODIM_SSH_VIA=$CLUSTER_VIA", text)
+        self.assertIn("ProxyJump $CLUSTER_VIA", text)
+
+    def test_no_secret_or_payload_reaches_a_command_line_or_a_temporary_file(self):
+        text = self.workflow()
+        for forbidden in ["${OSM_PASSWORD}", "$OSM_PASSWORD", "Bearer", "/tmp/k8s_payload", "/tmp/ns_deploy", "scp ", "--data-binary", "-d '{"]:
+            self.assertNotIn(forbidden, text)
+        login = text.split("name: Retrieve OSM token", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("python3 -m scripts.odim_osm login", login)
+        for block in ["Onboard Helm repository", "Create dummy vim", "Register cluster", "Deploy free5gc"]:
+            part = text.split("name: " + block, 1)[1].split("      - name:", 1)[0]
+            self.assertNotIn("OSM_PASSWORD", part, block)
+            self.assertIn("OSM_CA_FILE: ${{ vars.OSM_CA_FILE }}", part, block)
+
+    def test_the_nsd_is_resolved_from_the_onboarded_descriptor_not_hard_coded(self):
+        text = self.workflow()
+        self.assertNotRegex(text, r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        self.assertIn("NSD_ID: ${{ env.NSD_ID }}", text)
 
 
 if __name__ == "__main__":

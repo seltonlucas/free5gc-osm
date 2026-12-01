@@ -12,6 +12,11 @@ from .odim_context import normalize_event, config_value
 from .odim_guard import SSHProbe, select_target, wait_for_ready, rewrite_kubeconfig
 from .odim_dispatch import build_payload, post_dispatch, DispatchRejected, DispatchUncertain
 
+def ssh_via():
+    # Jump alias for the node SSH connections: "proxy" by default, "qemu" for the second hop through the libvirt host.
+    return os.environ.get("ODIM_SSH_VIA") or "proxy"
+
+
 def write_json(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,7 +78,7 @@ def main(argv=None):
             context = {}
             raise ValueError("context must be an object")
         if args.command == "kubeconfig":
-            probe = SSHProbe(context["cluster_ip"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
+            probe = SSHProbe(context["cluster_ip"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], via=ssh_via(), identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
             command = "sudo -n microk8s.kubectl config view --raw -o json"
             response = probe.runner([*probe.command, command], capture_output=True, text=True, timeout=min(30, context["readiness_timeout_s"]), env=probe.environment)
             if response.returncode != 0:
@@ -146,7 +151,7 @@ def run_gate(args, context):
             target = select_target(json.load(stream), context["cluster_ip"], context["cluster_name"])
     else:
         target = {"address": context["cluster_ip"], "name": context["cluster_name"]}
-    probe = SSHProbe(target["address"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
+    probe = SSHProbe(target["address"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], via=ssh_via(), identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
     result = wait_for_ready(probe, timeout=context["readiness_timeout_s"], interval=args.interval, consecutive=3)
     report = {
         **base,
