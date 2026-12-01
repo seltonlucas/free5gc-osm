@@ -32,7 +32,7 @@ The existing proxy, QEMU-host and OSM secrets remain necessary. Additional confi
 | P1 and P2 SSH gate | `CLUSTER_PASSWORD` or `CLUSTER_SSH_KEY` in each repository running the corresponding pipeline |
 | Image login user | `cluster_user`, default `packer`; probe commands require non-interactive sudo |
 | Automatic P1-to-P2 dispatch | `FREE5GC_DISPATCH_TOKEN`, authorized to create workflow_dispatch in the target repository |
-| SSH host keys | repository variable `ODIM_KNOWN_HOSTS`: the public host keys (known_hosts format, hashed entries are fine) of the jump host and the OSM host. Required: the workflow refuses to start without it |
+| SSH host keys | repository variable (or secret) `ODIM_KNOWN_HOSTS`: the public host keys (known_hosts format, hashed entries are fine) of the jump host and the OSM host. Required: the workflow refuses to start without it |
 | Second hop to cluster VMs | optional secrets `QEMU_HOST`, `QEMU_USERNAME`, `QEMU_SSH_KEY` (the libvirt host and its restricted CI key). When set, cluster VMs are reached through it (`ODIM_SSH_VIA=qemu`); otherwise through the jump host directly |
 | OSM host account | `HOST`, `USERNAME`, `KEY`: an unprivileged account on the OSM host whose home and `authorized_keys` it cannot modify |
 | NBI credentials | secrets `OSM_USER`, `OSM_PASSWORD`, `OSM_PROJECT`; variable `OSM_CA_FILE` (see below) |

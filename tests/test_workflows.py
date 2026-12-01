@@ -145,7 +145,7 @@ class NBIAccessTests(unittest.TestCase):
 
     def test_host_keys_are_required_and_the_cluster_hop_may_use_a_second_jump(self):
         text = self.workflow()
-        self.assertIn("vars.ODIM_KNOWN_HOSTS", text)
+        self.assertIn("vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS", text)
         self.assertLess(text.index('if [ -z "$KNOWN_HOSTS" ]'), text.index("printf \"%s\\n\" \"$SSH_KEY\""))
         self.assertIn("ODIM_SSH_VIA=$CLUSTER_VIA", text)
         self.assertIn("ProxyJump $CLUSTER_VIA", text)

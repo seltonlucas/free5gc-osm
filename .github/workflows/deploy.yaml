@@ -73,7 +73,7 @@ jobs:
           START=$(date +%s)
           # The NBI password, the bearer token and the cluster credentials travel over these hops: the host keys must be pinned.
           if [ -z "$KNOWN_HOSTS" ]; then
-            echo "ODIM_KNOWN_HOSTS (a repository variable with the public host keys of the jump host and the OSM host) is required" >&2
+            echo "ODIM_KNOWN_HOSTS (a repository variable or secret with the public host keys of the jump host and the OSM host) is required" >&2
             exit 1
           fi
           mkdir -p ~/.ssh/
@@ -144,7 +144,7 @@ jobs:
           CLUSTER_HOST: ${{ env.ODIM_CLUSTER_IP }}
           CLUSTER_USER: ${{ env.ODIM_CLUSTER_USER }}
           CLUSTER_SSH_KEY: ${{ secrets.CLUSTER_SSH_KEY }}
-          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS }}
+          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS }}
 
       - name: Install sshpass
         run: |
