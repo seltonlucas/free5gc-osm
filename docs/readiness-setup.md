@@ -61,6 +61,8 @@ Failure reports preserve the experiment, producer run, attempt and upstream iden
 
 Inputs and targets containing IPv6 scopes are rejected, not repaired. Shell summaries read metadata through Bash environment expansion; YAML env fields retain the appropriate Actions mapping.
 
+Removing what an experiment leaves in OSM is described in [the teardown guide](teardown.md).
+
 ## Event contract
 
 Both workflows accept workflow_dispatch and repository_dispatch with event type `ondemand`. For repository_dispatch, use structured client_payload fields; command strings in `args` are not interpreted as shell code.
