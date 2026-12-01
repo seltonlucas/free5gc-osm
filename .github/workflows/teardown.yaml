@@ -1,0 +1,143 @@
+name: OSM teardown
+run-name: OSM teardown ${{ inputs.mode || 'inventory' }} ${{ inputs.cluster_name }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inventory lists what OSM holds, dry-run shows what would be removed, apply removes it"
+        type: choice
+        options: [inventory, dry-run, apply]
+        default: dry-run
+      cluster_name:
+        description: "Name the cluster was registered with (its VIM account has the same name). Not needed for inventory"
+        required: false
+        type: string
+      confirm:
+        description: "apply only: type the cluster name again"
+        required: false
+        type: string
+      force:
+        description: "Delete records OSM cannot terminate cleanly (for example when the cluster VM is already gone)"
+        required: false
+        type: boolean
+        default: false
+      remove_catalogue:
+        description: "Also remove the free5gc descriptors and Helm repository, unless another NS still uses them"
+        required: false
+        type: boolean
+        default: false
+      wait_seconds:
+        description: "How long to wait for each termination or deletion"
+        required: false
+        type: number
+        default: 300
+permissions:
+  contents: read
+concurrency:
+  group: osm-teardown
+  cancel-in-progress: false
+
+jobs:
+  teardown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MODE: ${{ inputs.mode || 'inventory' }}
+      CLUSTER_NAME: ${{ inputs.cluster_name }}
+      CONFIRM: ${{ inputs.confirm }}
+      FORCE: ${{ inputs.force }}
+      CATALOGUE: ${{ inputs.remove_catalogue }}
+      WAIT: ${{ inputs.wait_seconds || 300 }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate inputs
+        run: |
+          case "$MODE" in inventory|dry-run|apply) ;; *) echo "invalid mode" >&2; exit 2 ;; esac
+          if [ "$MODE" != inventory ]; then
+            [[ "$CLUSTER_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$ ]] || { echo "cluster_name is required and must be a plain name" >&2; exit 2; }
+          fi
+          if [ "$MODE" = apply ] && [ "$CONFIRM" != "$CLUSTER_NAME" ]; then
+            echo "apply needs confirm to be exactly the cluster name" >&2; exit 2
+          fi
+          case "$WAIT" in ''|*[!0-9]*) echo "wait_seconds must be a whole number" >&2; exit 2 ;; esac
+
+      - name: Configure SSH
+        run: |
+          if [ -z "$KNOWN_HOSTS" ]; then
+            echo "ODIM_KNOWN_HOSTS (a repository variable or secret with the public host keys of the jump host and the OSM host) is required" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh/
+          chmod 700 ~/.ssh
+          umask 077
+          printf "%s\n" "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf "%s\n" "$SSH_KEY" > ~/.ssh/proxy.key
+          printf "%s\n" "$OSM_KEY" > ~/.ssh/osm.key
+          cat >>~/.ssh/config <<END
+          Host proxy
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/proxy.key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            Port $SSH_PORT
+          Host osm
+            HostName $OSM_HOST
+            User $OSM_SSH_USER
+            IdentityFile ~/.ssh/osm.key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ProxyJump proxy
+          END
+        env:
+          SSH_USER: ${{ secrets.PROXY_USERNAME }}
+          SSH_KEY: ${{ secrets.SSH_PROXY_KEY }}
+          SSH_HOST: ${{ secrets.PROXY_HOST }}
+          SSH_PORT: ${{ secrets.PROXY_PORT }}
+          OSM_SSH_USER: ${{ secrets.USERNAME }}
+          OSM_HOST: ${{ secrets.HOST }}
+          OSM_KEY: ${{ secrets.KEY }}
+          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS }}
+
+      - name: Retrieve OSM token
+        run: python3 -m scripts.odim_osm login
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_USER: ${{ secrets.OSM_USER }}
+          OSM_PASSWORD: ${{ secrets.OSM_PASSWORD }}
+          OSM_PROJECT: ${{ secrets.OSM_PROJECT }}
+
+      - name: What OSM holds before
+        run: python3 -m scripts.odim_osm inventory
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
+
+      - name: Teardown
+        if: env.MODE != 'inventory'
+        run: |
+          args=(teardown --cluster-name "$CLUSTER_NAME" --wait "$WAIT")
+          if [ "$MODE" = apply ]; then args+=(--apply); fi
+          if [ "$FORCE" = true ]; then args+=(--force); fi
+          if [ "$CATALOGUE" = true ]; then args+=(--descriptor-dir free5gc/free5gc --repo-name free5gc); fi
+          rc=0
+          python3 -m scripts.odim_osm "${args[@]}" > teardown.out 2>&1 || rc=$?
+          cat teardown.out
+          { echo "### OSM teardown ($MODE) of $CLUSTER_NAME"; echo '```'; cat teardown.out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
+
+      - name: What OSM holds after
+        if: always() && env.MODE == 'apply'
+        run: python3 -m scripts.odim_osm inventory
+        env:
+          OSM_HOSTNAME: nbi.10.7.230.201.nip.io
+          OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
+          OSM_TOKEN: ${{ env.OSM_TOKEN }}
