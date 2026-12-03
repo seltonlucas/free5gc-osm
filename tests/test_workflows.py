@@ -175,5 +175,28 @@ class NBIAccessTests(unittest.TestCase):
         self.assertIn("NSD_ID: ${{ env.NSD_ID }}", text)
 
 
+class GuardWorkflowTests(unittest.TestCase):
+    """The offline suite gates every change to the live branch, so it has to start for it."""
+
+    def workflow(self):
+        import yaml
+        return yaml.safe_load((ROOT / ".github/workflows/guard-tests.yaml").read_text())
+
+    def test_it_runs_for_pull_requests_and_pushes_to_main_and_on_demand(self):
+        data = self.workflow()
+        triggers = data.get("on", data.get(True))  # YAML 1.1 reads the bare key on as True
+        self.assertEqual(set(triggers), {"pull_request", "push", "workflow_dispatch"})
+        # no path filter: the suite also covers the descriptors, the docs and the packages
+        self.assertEqual(triggers["pull_request"], {"branches": ["main"]})
+        self.assertEqual(triggers["push"], {"branches": ["main"]})
+
+    def test_the_steps_are_named_and_the_shell_is_explicit(self):
+        data = self.workflow()
+        self.assertEqual(data["defaults"], {"run": {"shell": "bash"}})
+        steps = data["jobs"]["unit-tests"]["steps"]
+        self.assertEqual([step.get("name") for step in steps], ["Check out the repository", "Run the offline tests"])
+        self.assertIn("unittest discover", steps[1]["run"])
+
+
 if __name__ == "__main__":
     unittest.main()
