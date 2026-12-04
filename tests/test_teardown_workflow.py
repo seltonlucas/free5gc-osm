@@ -7,18 +7,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
+from tests.workflow_support import job_steps, load, triggers
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = ROOT / ".github/workflows/teardown.yaml"
 
 
 def workflow():
-    return yaml.safe_load(PATH.read_text())
+    return load(PATH.name)
 
 
 def steps():
-    return {step["name"]: step for step in workflow()["jobs"]["teardown"]["steps"]}
+    return {step["name"]: step for step in job_steps(workflow(), "teardown")}
 
 
 @unittest.skipUnless(PATH.exists(), "teardown workflow not in this repository")
@@ -29,7 +29,7 @@ class TeardownWorkflowTests(unittest.TestCase):
             self.assertNotIn("${{", step.get("run", ""), name)
 
     def test_dry_run_is_the_default_and_apply_needs_the_name_again(self):
-        inputs = (workflow().get(True) or workflow().get("on"))["workflow_dispatch"]["inputs"]
+        inputs = triggers(workflow())["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["mode"]["default"], "dry-run")
         self.assertEqual(inputs["force"]["default"], False)
         self.assertEqual(inputs["remove_catalogue"]["default"], False)
