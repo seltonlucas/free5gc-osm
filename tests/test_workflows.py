@@ -66,11 +66,21 @@ class WorkflowWiringTests(unittest.TestCase):
         sleeps = sum(int(value) for step in job_steps(workflow, JOB) for value in re.findall(r"\bsleep ([0-9]+)", step.get("run", "")))
         self.assertGreaterEqual(job_seconds, gate_maximum + ns_timeout + sleeps + 600, "job budget must include setup and evidence publication")
 
-    def test_p2_summary_uses_environment_expansion_not_actions_interpolation(self):
-        summary = find_step(deploy_steps(), name="Performance Summary")["run"]
-        self.assertNotIn("${{ env.ODIM_CLUSTER_IP }}", summary)
-        self.assertNotIn("${{ env.ODIM_CLUSTER_NAME }}", summary)
-        self.assertIn("${ODIM_CLUSTER_IP}", summary)
+    def test_run_scripts_read_values_from_the_environment_never_from_expressions(self):
+        for step in deploy_steps():
+            self.assertNotIn("${{", step.get("run", ""), step.get("name"))
+
+    def test_the_durations_come_from_the_actions_api_not_from_timers_in_the_steps(self):
+        for step in deploy_steps():
+            self.assertNotIn("date +%s", step.get("run", ""), step.get("name"))
+            self.assertNotIn("_duration", step.get("run", ""), step.get("name"))
+
+    def test_a_step_has_an_id_only_when_something_reads_it(self):
+        workflow = deploy()
+        text = all_text(workflow)
+        for step in job_steps(workflow, JOB):
+            if step.get("id") not in (None, "cluster-ready", "ns-monitor"):
+                self.assertTrue(("steps." + step["id"] + ".") in text, "nothing reads the step id " + step["id"])
 
     def test_p2_yaml_env_mapping_expands_cluster_metadata(self):
         steps = deploy_steps()
@@ -165,6 +175,7 @@ class ContractTests(unittest.TestCase):
     def test_the_readiness_evidence_keeps_its_artifact_name_and_files(self):
         uploads = [step for step in deploy_steps() if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
         evidence = [step for step in uploads if step["with"]["name"].startswith("readiness-")]
+        self.assertEqual(len(uploads), 1, "the readiness evidence is the only artifact")
         self.assertEqual(len(evidence), 1)
         self.assertEqual(evidence[0]["with"]["name"], "readiness-${{ github.run_id }}-${{ github.run_attempt }}")
         self.assertEqual(evidence[0]["with"]["path"], "metrics/*.json")

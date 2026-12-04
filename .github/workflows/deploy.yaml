@@ -44,15 +44,6 @@ jobs:
     timeout-minutes: 65
     steps:
       # ============================================
-      # INÍCIO - Capturar timestamp inicial
-      # ============================================
-      - name: Start Timer
-        id: start-timer
-        run: |
-          echo "start_time=$(date +%s)" >> $GITHUB_OUTPUT
-          echo "Workflow started at: $(date '+%Y-%m-%d %H:%M:%S')"
-      
-      # ============================================
       # SETUP
       # ============================================
       - name: Checkout code
@@ -61,16 +52,8 @@ jobs:
       - name: Validate and normalize event
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" context p2
 
-      - name: Checkpoint - Checkout
-        run: |
-          START_TIME=${{ steps.start-timer.outputs.start_time }}
-          NOW=$(date +%s)
-          ELAPSED=$((NOW - START_TIME))
-          echo "Checkout completed in ${ELAPSED}s"
-
       - name: Configure SSH
         run: |
-          START=$(date +%s)
           # The NBI password, the bearer token and the cluster credentials travel over these hops: the host keys must be pinned.
           if [ -z "$KNOWN_HOSTS" ]; then
             echo "ODIM_KNOWN_HOSTS (a repository variable or secret with the public host keys of the jump host and the OSM host) is required" >&2
@@ -128,8 +111,6 @@ jobs:
             printf "%s\n" "$CLUSTER_SSH_KEY" > ~/.ssh/cluster.key
             echo "ODIM_SSH_IDENTITY=$HOME/.ssh/cluster.key" >> "$GITHUB_ENV"
           fi
-          END=$(date +%s)
-          echo "SSH config: $((END - START))s"
         env:
           SSH_USER: ${{ secrets.PROXY_USERNAME }}
           SSH_KEY: ${{ secrets.SSH_PROXY_KEY }}
@@ -168,24 +149,14 @@ jobs:
           OSM_PROJECT: ${{ secrets.OSM_PROJECT }}
 
       - name: Onboard Helm repository and descriptors
-        id: onboard
-        run: |
-          START=$(date +%s)
-          python3 -m scripts.odim_osm onboard --repo-name free5gc --repo-url https://seltonlucas.github.io/free5gc-osm/packages --descriptor-dir free5gc/free5gc
-          echo "onboard_duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+        run: python3 -m scripts.odim_osm onboard --repo-name free5gc --repo-url https://seltonlucas.github.io/free5gc-osm/packages --descriptor-dir free5gc/free5gc
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
 
       - name: Create dummy vim
-        id: vim-register
-        run: |
-          START=$(date +%s)
-          python3 -m scripts.odim_osm vim --name "$VIM_NAME"
-          DURATION=$(( $(date +%s) - START ))
-          echo "vim_duration=${DURATION}" >> "$GITHUB_OUTPUT"
-          echo "VIM registration: ${DURATION}s"
+        run: python3 -m scripts.odim_osm vim --name "$VIM_NAME"
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
@@ -193,23 +164,13 @@ jobs:
           VIM_NAME: ${{ env.ODIM_CLUSTER_NAME }}
 
       - name: Retrieve kubeconfig
-        id: kubeconfig
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
-        run: |
-          START=$(date +%s)
-          python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" kubeconfig --output "$HOME/kubeconfig"
-          END=$(date +%s)
-          echo "kubeconfig_duration=$((END - START))" >> "$GITHUB_OUTPUT"
+        run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" kubeconfig --output "$HOME/kubeconfig"
 
       - name: Register cluster
-        id: k8s-register
         run: |
-          START=$(date +%s)
           python3 -m scripts.odim_osm cluster --name "$CLUSTER_NAME" --vim-id "$VIM_ID" --kubeconfig "$HOME/kubeconfig"
-          DURATION=$(( $(date +%s) - START ))
-          echo "k8s_duration=${DURATION}" >> "$GITHUB_OUTPUT"
-          echo "K8s cluster registration: ${DURATION}s"
           sleep 60
         env:
           CLUSTER_NAME: ${{ env.ODIM_CLUSTER_NAME }}
@@ -219,21 +180,10 @@ jobs:
           VIM_ID: ${{ env.VIM_ID }}
 
       - name: Write config from base64 input
-        id: config-prep
-        run: |
-          START=$(date +%s)
-          python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" config --output config5gc.yaml
-          END=$(date +%s)
-          echo "config_duration=$((END - START))" >> "$GITHUB_OUTPUT"
+        run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" config --output config5gc.yaml
 
       - name: Deploy free5gc
-        id: ns-deploy
-        run: |
-          START=$(date +%s)
-          python3 -m scripts.odim_osm ns-create --config config5gc.yaml --vim-id "$VIM_ID" --nsd-id "$NSD_ID"
-          DURATION=$(( $(date +%s) - START ))
-          echo "ns_create_duration=${DURATION}" >> "$GITHUB_OUTPUT"
-          echo "NS creation: ${DURATION}s"
+        run: python3 -m scripts.odim_osm ns-create --config config5gc.yaml --vim-id "$VIM_ID" --nsd-id "$NSD_ID"
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
@@ -277,49 +227,3 @@ jobs:
           name: readiness-${{ github.run_id }}-${{ github.run_attempt }}
           path: metrics/*.json
           if-no-files-found: warn
-
-      - name: Performance Summary
-        if: always()
-        run: |
-          START_TIME=${{ steps.start-timer.outputs.start_time }}
-          END_TIME=$(date +%s)
-          TOTAL_DURATION=$((END_TIME - START_TIME))
-          
-          echo "========================================"
-          echo "   OSM PIPELINE PERFORMANCE REPORT"
-          echo "========================================"
-          echo ""
-          echo "VIM Registration:    ${{ steps.vim-register.outputs.vim_duration }}s"
-          echo "Kubeconfig Gen:      ${{ steps.kubeconfig.outputs.kubeconfig_duration }}s"
-          echo "K8s Registration:    ${{ steps.k8s-register.outputs.k8s_duration }}s"
-          echo "Config Preparation:  ${{ steps.config-prep.outputs.config_duration }}s"
-          echo "NS Creation:         ${{ steps.ns-deploy.outputs.ns_create_duration }}s"
-          echo "NS Monitoring:       ${{ steps.ns-monitor.outputs.ns_monitor_duration }}s"
-          echo ""
-          echo "TOTAL PIPELINE:      ${TOTAL_DURATION}s (~$((TOTAL_DURATION / 60))m)"
-          echo "========================================"
-          
-          # Salvar em artifact
-          cat > performance_report_osm.txt <<EOF
-          OSM Pipeline Performance Report
-          Execution Date: $(date '+%Y-%m-%d %H:%M:%S')
-          Cluster: ${ODIM_CLUSTER_NAME}
-          Cluster IP: ${ODIM_CLUSTER_IP}
-          
-          Timings:
-          - VIM Registration:    ${{ steps.vim-register.outputs.vim_duration }}s
-          - Kubeconfig Gen:      ${{ steps.kubeconfig.outputs.kubeconfig_duration }}s
-          - K8s Registration:    ${{ steps.k8s-register.outputs.k8s_duration }}s
-          - Config Preparation:  ${{ steps.config-prep.outputs.config_duration }}s
-          - NS Creation:         ${{ steps.ns-deploy.outputs.ns_create_duration }}s
-          - NS Monitoring:       ${{ steps.ns-monitor.outputs.ns_monitor_duration }}s
-          
-          Total: ${TOTAL_DURATION}s (~$((TOTAL_DURATION / 60))m)
-          EOF
-      
-      - name: Upload Performance Report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: performance-report-osm
-          path: performance_report_osm.txt
