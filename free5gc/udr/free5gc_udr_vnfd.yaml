@@ -1,18 +1,18 @@
 vnfd:
-  description: KNF with multiple KDU using free5gc_udm helm-charts
+  description: KNF with multiple KDU using free5gc_udr helm-charts
   df:
     - id: default-df
   ext-cpd:
     - id: mgmt-ext
       k8s-cluster-net: mgmtnet
-  id: free5gc_udm_knf
+  id: free5gc_udr_knf
   k8s-cluster:
     nets:
       - id: mgmtnet
   kdu:
-    - name: free5gc-udm
-      helm-chart: free5gc/free5gc-udm
+    - name: free5gc-udr
+      helm-chart: free5gc/free5gc-udr
   mgmt-cp: mgmt-ext
-  product-name: free5gc_udm_knf
+  product-name: free5gc_udr_knf
   provider: LaTARC
   version: 1.0

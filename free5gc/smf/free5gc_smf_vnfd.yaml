@@ -10,7 +10,7 @@ vnfd:
     nets:
       - id: mgmtnet
   kdu:
-    - name: free5gc_smf
+    - name: free5gc-smf
       helm-chart: free5gc/free5gc-smf
   mgmt-cp: mgmt-ext
   product-name: free5gc_smf_knf

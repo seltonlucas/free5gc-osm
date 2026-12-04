@@ -97,7 +97,6 @@ def shared(values):
     return {value: names for value, names in seen.items() if len(names) > 1}
 
 
-# The tests marked expectedFailure flag descriptors that the next commit fixes; the markers are removed with that fix.
 class DescriptorPairTests(unittest.TestCase):
     def report(self, problems):
         if problems:
@@ -118,12 +117,10 @@ class DescriptorPairTests(unittest.TestCase):
         pair = by_directory[CATALOGUE_DIRECTORY]
         self.assertEqual((pair.vnfd.get("id"), pair.nsd.get("id")), CATALOGUE_IDS)
 
-    @unittest.expectedFailure
     def test_vnfd_ids_are_unique_across_the_pairs(self):
         ids = [(pair, pair.vnfd.get("id")) for pair in pairs() if not blank(pair.vnfd.get("id"))]
         self.report([f"VNFD id {value!r} is used by {', '.join(names)}" for value, names in shared(ids).items()])
 
-    @unittest.expectedFailure
     def test_nsd_ids_are_unique_across_the_pairs(self):
         ids = [(pair, pair.nsd.get("id")) for pair in pairs() if not blank(pair.nsd.get("id"))]
         self.report([f"NSD id {value!r} is used by {', '.join(names)}" for value, names in shared(ids).items()])
@@ -139,7 +136,6 @@ class DescriptorPairTests(unittest.TestCase):
                     problems.append(f"{pair.name}: vnf-profile {profile.get('id')!r} uses vnfd-id {profile.get('vnfd-id')!r} but the VNFD of the pair is {own!r}")
         self.report(problems)
 
-    @unittest.expectedFailure
     def test_every_helm_chart_reference_resolves_in_the_package_index(self):
         indexed = indexed_charts()
         self.assertTrue(indexed, "packages/index.yaml lists no chart")
@@ -157,7 +153,6 @@ class DescriptorPairTests(unittest.TestCase):
                     problems.append(f"{pair.name}: helm-chart {reference!r} names chart {chart!r}, which packages/index.yaml does not list (closest: {close})")
         self.report(problems)
 
-    @unittest.expectedFailure
     def test_kdu_names_follow_one_rule(self):
         """The KDU is named exactly like its chart.
 
@@ -174,7 +169,6 @@ class DescriptorPairTests(unittest.TestCase):
                     problems.append(f"{pair.name}: KDU {kdu.get('name')!r} should be {chart_name(reference)!r}, the chart of helm-chart {reference!r}")
         self.report(problems)
 
-    @unittest.expectedFailure
     def test_each_pair_is_named_after_its_own_directory(self):
         """Ids, names, KDUs and charts carry the name of the directory, so a copied pair cannot pass as a new function."""
         problems = []
@@ -187,7 +181,6 @@ class DescriptorPairTests(unittest.TestCase):
                     problems.append(f"{pair.name}: {label} {value!r} does not name {pair.function!r}")
         self.report(problems)
 
-    @unittest.expectedFailure
     def test_no_chart_is_deployed_by_two_pairs(self):
         charts = [(pair, kdu.get("helm-chart")) for pair in pairs() for kdu in pair.kdus if not blank(kdu.get("helm-chart"))]
         self.report([f"helm-chart {value!r} is deployed by {', '.join(names)}" for value, names in shared(charts).items()])
@@ -205,7 +198,6 @@ class DescriptorPairTests(unittest.TestCase):
                 problems += [f"{pair.name}: a vnf-profile has no {field!r}" for field in ("id", "vnfd-id") if blank(profile.get(field))]
         self.report(problems)
 
-    @unittest.expectedFailure
     def test_params_files_address_the_kdus_and_vnf_profiles_of_their_pair(self):
         problems = []
         for pair in pairs():

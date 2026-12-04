@@ -4,7 +4,7 @@ vld:
 additionalParamsForVnf:
   - member-vnf-index: free5gc_amf
     additionalParamsForKdu:
-      - kdu_name: free5gc_amf
+      - kdu_name: free5gc-amf
         additionalParams:
           global:
             projectName: free5gc
