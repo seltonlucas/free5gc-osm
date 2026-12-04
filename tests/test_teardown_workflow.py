@@ -7,18 +7,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
+from tests.workflow_support import job_steps, load, triggers
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = ROOT / ".github/workflows/teardown.yaml"
 
 
 def workflow():
-    return yaml.safe_load(PATH.read_text())
+    return load(PATH.name)
 
 
 def steps():
-    return {step["name"]: step for step in workflow()["jobs"]["teardown"]["steps"]}
+    return {step["name"]: step for step in job_steps(workflow(), "teardown")}
 
 
 @unittest.skipUnless(PATH.exists(), "teardown workflow not in this repository")
@@ -29,7 +29,7 @@ class TeardownWorkflowTests(unittest.TestCase):
             self.assertNotIn("${{", step.get("run", ""), name)
 
     def test_dry_run_is_the_default_and_apply_needs_the_name_again(self):
-        inputs = (workflow().get(True) or workflow().get("on"))["workflow_dispatch"]["inputs"]
+        inputs = triggers(workflow())["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["mode"]["default"], "dry-run")
         self.assertEqual(inputs["force"]["default"], False)
         self.assertEqual(inputs["remove_catalogue"]["default"], False)
@@ -46,7 +46,7 @@ class TeardownWorkflowTests(unittest.TestCase):
     def test_the_password_is_only_given_to_the_login_step(self):
         for name, step in steps().items():
             has = "OSM_PASSWORD" in (step.get("env") or {})
-            self.assertEqual(has, name == "Retrieve OSM token", name)
+            self.assertEqual(has, name == "Get an OSM token", name)
 
     def test_one_teardown_runs_at_a_time(self):
         self.assertEqual(workflow()["concurrency"]["cancel-in-progress"], False)
@@ -55,7 +55,7 @@ class TeardownWorkflowTests(unittest.TestCase):
     def validate(self, **env):
         base = {"MODE": "dry-run", "CLUSTER_NAME": "p2-pilot", "CONFIRM": "", "WAIT": "300", "PATH": os.environ["PATH"]}
         base.update(env)
-        return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", steps()["Validate inputs"]["run"]], env=base, capture_output=True, text=True).returncode
+        return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", steps()["Validate the inputs"]["run"]], env=base, capture_output=True, text=True).returncode
 
     def test_validation_accepts_the_good_cases(self):
         self.assertEqual(self.validate(MODE="inventory", CLUSTER_NAME=""), 0)
@@ -79,7 +79,7 @@ class TeardownWorkflowTests(unittest.TestCase):
         base = {"MODE": "dry-run", "CLUSTER_NAME": "p2-pilot", "WAIT": "300", "FORCE": "false", "CATALOGUE": "false", "ARGS_FILE": str(args_file),
                 "GITHUB_STEP_SUMMARY": str(summary), "PATH": directory + os.pathsep + os.environ["PATH"]}
         base.update(env)
-        result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", steps()["Teardown"]["run"]], env=base, cwd=directory, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", steps()["Remove the experiment from OSM"]["run"]], env=base, cwd=directory, capture_output=True, text=True)
         return result, args_file.read_text().strip() if args_file.exists() else "", summary.read_text() if summary.exists() else ""
 
     def test_a_dry_run_passes_no_apply_force_or_catalogue(self):

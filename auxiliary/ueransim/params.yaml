@@ -4,7 +4,7 @@ vld:
 additionalParamsForVnf:
   - member-vnf-index: free5gc_ueransim
     additionalParamsForKdu:
-      - kdu_name: free5gc_ueransim
+      - kdu_name: ueransim
         additionalParams:
           global:
             #Global network parametes

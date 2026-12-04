@@ -9,7 +9,6 @@ import time
 from .odim_guard import run_bounded
 import argparse
 from datetime import datetime, timezone
-import sys
 from .odim_ci import write_json
 
 FIELDS = ("nsState", "currentOperation", "operational-status", "config-status")
