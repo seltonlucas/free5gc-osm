@@ -190,6 +190,20 @@ class ContractTests(unittest.TestCase):
             self.assertLessEqual({"ODIM_KNOWN_HOSTS", "OSM_CA_FILE"}, set(re.findall(r"\bvars\.([A-Za-z0-9_]+)", text)), filename)
 
 
+class ShellDefaultTests(unittest.TestCase):
+    """GitHub's implicit shell is `bash -e {0}`. Naming bash turns on pipefail, which is also how the tests run the scripts."""
+
+    def test_every_workflow_runs_its_scripts_with_bash(self):
+        for path in sorted(WORKFLOWS.glob("*.yaml")):
+            self.assertEqual(load(path.name).get("defaults"), {"run": {"shell": "bash"}}, path.name)
+
+    def test_no_step_overrides_the_default_shell(self):
+        for path in sorted(WORKFLOWS.glob("*.yaml")):
+            for job in load(path.name)["jobs"].values():
+                for step in job["steps"]:
+                    self.assertNotIn("shell", step, "%s: %s" % (path.name, step.get("name")))
+
+
 class GuardWorkflowTests(unittest.TestCase):
     """The offline suite gates every change to the live branch, so it has to start for it."""
 

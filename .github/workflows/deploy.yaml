@@ -37,18 +37,18 @@ on:
     types: [ondemand]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 
 jobs:
   ondemand-test:
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
-      # ============================================
-      # SETUP
-      # ============================================
       - name: Checkout code
         uses: actions/checkout@v4
-      
+
       - name: Validate and normalize event
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" context p2
 
@@ -203,9 +203,6 @@ jobs:
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
 
-      # ============================================
-      # VALIDAÇÃO
-      # ============================================
       - name: Inspect deployment pods (not a functional 5G probe)
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
@@ -217,9 +214,6 @@ jobs:
           fi
           "${SSH[@]}" "sudo -n microk8s.kubectl --request-timeout=10s get pods -A"
 
-      # ============================================
-      # RESUMO FINAL
-      # ============================================
       - name: Upload cluster readiness evidence
         if: always()
         uses: actions/upload-artifact@v4
