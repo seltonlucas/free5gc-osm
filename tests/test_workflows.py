@@ -66,6 +66,16 @@ class WorkflowWiringTests(unittest.TestCase):
         sleeps = sum(int(value) for step in job_steps(workflow, JOB) for value in re.findall(r"\bsleep ([0-9]+)", step.get("run", "")))
         self.assertGreaterEqual(job_seconds, gate_maximum + ns_timeout + sleeps + 600, "job budget must include setup and evidence publication")
 
+    def test_the_pod_listing_also_runs_after_a_failed_monitor_and_never_fails_the_job(self):
+        steps = deploy_steps()
+        pods = find_step(steps, name="List deployment pods")
+        self.assertEqual(pods["if"], "${{ !cancelled() }}")
+        self.assertIs(pods["continue-on-error"], True)
+        self.assertEqual(pods["timeout-minutes"], 5)
+        self.assertGreater(find_index(steps, name="List deployment pods"), find_index(steps, id="ns-monitor"))
+        # the listing goes to the log only: the evidence artifact keeps exactly the metrics files
+        self.assertNotIn("metrics/", pods["run"])
+
     def test_run_scripts_read_values_from_the_environment_never_from_expressions(self):
         for step in deploy_steps():
             self.assertNotIn("${{", step.get("run", ""), step.get("name"))

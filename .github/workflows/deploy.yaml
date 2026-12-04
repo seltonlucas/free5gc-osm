@@ -203,7 +203,11 @@ jobs:
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
 
+      # Runs after a failed monitor too, when the pod state matters most; its own failure must not change the result.
       - name: List deployment pods
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
         run: |
