@@ -65,7 +65,7 @@ All NBI calls run on the OSM host, over SSH, through `curl` that verifies the NB
 
 ## Onboarding
 
-Before the NS is created, the workflow onboards what it needs: the Helm repository `free5gc`, served from `https://<owner>.github.io/free5gc-osm/packages`, and the VNFD and NSD in `free5gc/free5gc`. The ids `free5gc_knf` and `free5gc_ns` in those descriptors are the OSM catalogue ids. The NSD UUID is read from OSM by descriptor id, because a fresh OSM has an empty catalogue and its UUIDs differ per installation. A Helm repository with the same name and a different URL is refused, not changed.
+Before the NS is created, the workflow onboards what it needs: the Helm repository `free5gc`, served from `https://<owner>.github.io/free5gc-osm/packages`, and the VNFD and NSD in `free5gc/free5gc`. The ids `free5gc_knf` and `free5gc_ns` in those descriptors are the OSM catalogue ids. The NSD UUID is read from OSM by descriptor id, because a fresh OSM has an empty catalogue and its UUIDs differ per installation. A Helm repository with the same name and a different URL is refused, not changed. A descriptor that already exists under the same id is kept as it is, so after changing the files in `free5gc/free5gc` run [teardown](teardown.md) with `remove_catalogue` before the next deploy.
 
 ## NS monitor
 
