@@ -52,10 +52,10 @@ jobs:
       CATALOGUE: ${{ inputs.remove_catalogue }}
       WAIT: ${{ inputs.wait_seconds || 300 }}
     steps:
-      - name: Checkout code
+      - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Validate inputs
+      - name: Validate the inputs
         run: |
           case "$MODE" in inventory|dry-run|apply) ;; *) echo "invalid mode" >&2; exit 2 ;; esac
           if [ "$MODE" != inventory ]; then
@@ -104,7 +104,7 @@ jobs:
           OSM_KEY: ${{ secrets.KEY }}
           KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS }}
 
-      - name: Retrieve OSM token
+      - name: Get an OSM token
         run: python3 -m scripts.odim_osm login
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
@@ -113,14 +113,14 @@ jobs:
           OSM_PASSWORD: ${{ secrets.OSM_PASSWORD }}
           OSM_PROJECT: ${{ secrets.OSM_PROJECT }}
 
-      - name: What OSM holds before
+      - name: Inventory OSM before teardown
         run: python3 -m scripts.odim_osm inventory
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
 
-      - name: Teardown
+      - name: Remove the experiment from OSM
         if: env.MODE != 'inventory'
         run: |
           args=(teardown --cluster-name "$CLUSTER_NAME" --wait "$WAIT")
@@ -137,7 +137,7 @@ jobs:
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
 
-      - name: What OSM holds after
+      - name: Inventory OSM after teardown
         if: always() && env.MODE == 'apply'
         run: python3 -m scripts.odim_osm inventory
         env:

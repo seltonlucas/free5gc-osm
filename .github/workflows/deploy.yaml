@@ -42,14 +42,14 @@ defaults:
     shell: bash
 
 jobs:
-  ondemand-test:
+  deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
-      - name: Checkout code
+      - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Validate and normalize event
+      - name: Validate the event
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" context p2
 
       - name: Configure SSH
@@ -131,7 +131,7 @@ jobs:
         run: |
           sudo apt-get install -y sshpass
 
-      - name: Wait for Kubernetes readiness before OSM mutations
+      - name: Wait for Kubernetes readiness
         id: cluster-ready
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
@@ -139,7 +139,7 @@ jobs:
           python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json"
           gate --report metrics/cluster-readiness.json
 
-      - name: Retrieve OSM token
+      - name: Get an OSM token
         run: python3 -m scripts.odim_osm login
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
@@ -148,14 +148,14 @@ jobs:
           OSM_PASSWORD: ${{ secrets.OSM_PASSWORD }}
           OSM_PROJECT: ${{ secrets.OSM_PROJECT }}
 
-      - name: Onboard Helm repository and descriptors
+      - name: Onboard the Helm repository and descriptors
         run: python3 -m scripts.odim_osm onboard --repo-name free5gc --repo-url https://seltonlucas.github.io/free5gc-osm/packages --descriptor-dir free5gc/free5gc
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
 
-      - name: Create dummy vim
+      - name: Register the VIM
         run: python3 -m scripts.odim_osm vim --name "$VIM_NAME"
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
@@ -163,12 +163,12 @@ jobs:
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_NAME: ${{ env.ODIM_CLUSTER_NAME }}
 
-      - name: Retrieve kubeconfig
+      - name: Get the kubeconfig
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" kubeconfig --output "$HOME/kubeconfig"
 
-      - name: Register cluster
+      - name: Register the cluster
         run: |
           python3 -m scripts.odim_osm cluster --name "$CLUSTER_NAME" --vim-id "$VIM_ID" --kubeconfig "$HOME/kubeconfig"
           sleep 60
@@ -179,10 +179,10 @@ jobs:
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           VIM_ID: ${{ env.VIM_ID }}
 
-      - name: Write config from base64 input
+      - name: Write the NS config
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" config --output config5gc.yaml
 
-      - name: Deploy free5gc
+      - name: Create the network service
         run: python3 -m scripts.odim_osm ns-create --config config5gc.yaml --vim-id "$VIM_ID" --nsd-id "$NSD_ID"
         env:
           OSM_HOSTNAME: nbi.10.7.230.201.nip.io
@@ -191,7 +191,7 @@ jobs:
           VIM_ID: ${{ env.VIM_ID }}
           NSD_ID: ${{ env.NSD_ID }}
 
-      - name: Monitor NS readiness with structured OSM state
+      - name: Monitor NS readiness
         id: ns-monitor
         run: >-
           python3 -m scripts.odim_ns --context "$RUNNER_TEMP/odim-context.json"
@@ -203,7 +203,7 @@ jobs:
           OSM_TOKEN: ${{ env.OSM_TOKEN }}
           OSM_CA_FILE: ${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}
 
-      - name: Inspect deployment pods (not a functional 5G probe)
+      - name: List deployment pods
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
         run: |
@@ -214,7 +214,7 @@ jobs:
           fi
           "${SSH[@]}" "sudo -n microk8s.kubectl --request-timeout=10s get pods -A"
 
-      - name: Upload cluster readiness evidence
+      - name: Upload readiness evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:

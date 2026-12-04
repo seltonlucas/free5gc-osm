@@ -4,7 +4,7 @@ import unittest
 
 from tests.workflow_support import WORKFLOWS, all_text, env_of, find_index, find_step, job_steps, load, triggers
 
-JOB = "ondemand-test"
+JOB = "deploy"
 CA_FILE = "${{ vars.OSM_CA_FILE || '/usr/local/share/osm20/osm201-ca.crt' }}"
 OSM_TOKEN = "${{ env.OSM_TOKEN }}"
 
@@ -27,7 +27,7 @@ class WorkflowWiringTests(unittest.TestCase):
         steps = job_steps(workflow, JOB)
         self.assertIn("repository_dispatch", triggers(workflow))
         self.assertLess(find_index(steps, running="context p2"), find_index(steps, name="Configure SSH"))
-        self.assertLess(find_index(steps, id="cluster-ready"), find_index(steps, name="Retrieve OSM token"))
+        self.assertLess(find_index(steps, id="cluster-ready"), find_index(steps, name="Get an OSM token"))
         text = all_text(workflow)
         self.assertNotIn("${{ inputs.cluster_ip }}", text)
         self.assertNotIn("${{ inputs.config_base64 }}", text)
@@ -51,9 +51,9 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("scripts.odim_ns", monitor["run"], "structured NS monitor not wired")
         self.assertIn("metrics/ns-readiness.json", monitor["run"])
         self.assertNotIn("STATUS_WORD", all_text(workflow))
-        self.assertIn("python3 -m scripts.odim_osm login", find_step(steps, name="Retrieve OSM token")["run"])
-        osm_steps = {name: find_step(steps, name=name) for name in ["Onboard Helm repository and descriptors", "Create dummy vim", "Register cluster", "Deploy free5gc"]}
-        osm_steps["Monitor NS readiness with structured OSM state"] = monitor
+        self.assertIn("python3 -m scripts.odim_osm login", find_step(steps, name="Get an OSM token")["run"])
+        osm_steps = {name: find_step(steps, name=name) for name in ["Onboard the Helm repository and descriptors", "Register the VIM", "Register the cluster", "Create the network service"]}
+        osm_steps["Monitor NS readiness"] = monitor
         for name, step in osm_steps.items():
             self.assertEqual(env_of(step).get("OSM_TOKEN"), OSM_TOKEN, "OSM requests must use the newly retrieved token: " + name)
 
@@ -84,7 +84,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_p2_yaml_env_mapping_expands_cluster_metadata(self):
         steps = deploy_steps()
-        for step_name, name, source in (("Configure SSH", "CLUSTER_HOST", "ODIM_CLUSTER_IP"), ("Create dummy vim", "VIM_NAME", "ODIM_CLUSTER_NAME"), ("Register cluster", "CLUSTER_NAME", "ODIM_CLUSTER_NAME")):
+        for step_name, name, source in (("Configure SSH", "CLUSTER_HOST", "ODIM_CLUSTER_IP"), ("Register the VIM", "VIM_NAME", "ODIM_CLUSTER_NAME"), ("Register the cluster", "CLUSTER_NAME", "ODIM_CLUSTER_NAME")):
             self.assertEqual(env_of(find_step(steps, name=step_name)).get(name), "${{ env." + source + " }}", "YAML env values must use Actions interpolation, not shell syntax")
 
 
@@ -95,10 +95,10 @@ class NBIAccessTests(unittest.TestCase):
         data = deploy()
         self.assertIn(JOB, data["jobs"])
         names = [step.get("name", "") for step in data["jobs"][JOB]["steps"]]
-        for expected in ["Configure SSH", "Retrieve OSM token", "Onboard Helm repository and descriptors", "Create dummy vim", "Register cluster", "Deploy free5gc"]:
+        for expected in ["Configure SSH", "Get an OSM token", "Onboard the Helm repository and descriptors", "Register the VIM", "Register the cluster", "Create the network service"]:
             self.assertIn(expected, names)
-        self.assertLess(names.index("Retrieve OSM token"), names.index("Onboard Helm repository and descriptors"))
-        self.assertLess(names.index("Onboard Helm repository and descriptors"), names.index("Deploy free5gc"))
+        self.assertLess(names.index("Get an OSM token"), names.index("Onboard the Helm repository and descriptors"))
+        self.assertLess(names.index("Onboard the Helm repository and descriptors"), names.index("Create the network service"))
 
     def test_certificate_verification_is_never_disabled(self):
         text = all_text(deploy())
@@ -119,8 +119,8 @@ class NBIAccessTests(unittest.TestCase):
         text = all_text(deploy())
         for forbidden in ["${OSM_PASSWORD}", "$OSM_PASSWORD", "Bearer", "/tmp/k8s_payload", "/tmp/ns_deploy", "scp ", "--data-binary", "-d '{"]:
             self.assertNotIn(forbidden, text)
-        self.assertIn("python3 -m scripts.odim_osm login", find_step(steps, name="Retrieve OSM token")["run"])
-        for name in ["Onboard Helm repository and descriptors", "Create dummy vim", "Register cluster", "Deploy free5gc"]:
+        self.assertIn("python3 -m scripts.odim_osm login", find_step(steps, name="Get an OSM token")["run"])
+        for name in ["Onboard the Helm repository and descriptors", "Register the VIM", "Register the cluster", "Create the network service"]:
             step = find_step(steps, name=name)
             self.assertNotIn("OSM_PASSWORD", step.get("run", ""), name)
             self.assertNotIn("OSM_PASSWORD", env_of(step), name)
@@ -135,7 +135,7 @@ class NBIAccessTests(unittest.TestCase):
 
     def test_the_nsd_is_resolved_from_the_onboarded_descriptor_not_hard_coded(self):
         self.assertNotRegex(all_text(deploy()), r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-        self.assertEqual(env_of(find_step(deploy_steps(), name="Deploy free5gc")).get("NSD_ID"), "${{ env.NSD_ID }}")
+        self.assertEqual(env_of(find_step(deploy_steps(), name="Create the network service")).get("NSD_ID"), "${{ env.NSD_ID }}")
 
 
 class ContractTests(unittest.TestCase):
@@ -188,6 +188,22 @@ class ContractTests(unittest.TestCase):
             text = all_text(load(filename))
             self.assertLessEqual(secrets, set(re.findall(r"\bsecrets\.([A-Za-z0-9_]+)", text)), filename)
             self.assertLessEqual({"ODIM_KNOWN_HOSTS", "OSM_CA_FILE"}, set(re.findall(r"\bvars\.([A-Za-z0-9_]+)", text)), filename)
+
+
+class StepNameTests(unittest.TestCase):
+    """A step name is a short sentence in sentence case, a verb and its object, with no decoration."""
+
+    PROPER_NOUNS = {"Kubernetes", "Helm"}
+
+    def test_names_are_plain_sentence_case(self):
+        for path in sorted(WORKFLOWS.glob("*.yaml")):
+            for job in load(path.name)["jobs"].values():
+                for step in job["steps"]:
+                    where = "%s: %s" % (path.name, step["name"])
+                    self.assertRegex(step["name"], r"^[A-Z][a-z]+( [A-Za-z0-9]+)*$", where)
+                    for word in step["name"].split()[1:]:
+                        title_case = word[0].isupper() and not word.isupper() and word not in self.PROPER_NOUNS
+                        self.assertFalse(title_case, where)
 
 
 class ShellDefaultTests(unittest.TestCase):
