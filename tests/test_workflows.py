@@ -203,7 +203,7 @@ class ContractTests(unittest.TestCase):
 class StepNameTests(unittest.TestCase):
     """A step name is a short sentence in sentence case, a verb and its object, with no decoration."""
 
-    PROPER_NOUNS = {"Kubernetes", "Helm"}
+    PROPER_NOUNS = {"Kubernetes", "Helm", "PyYAML"}
 
     def test_names_are_plain_sentence_case(self):
         for path in sorted(WORKFLOWS.glob("*.yaml")):
@@ -247,8 +247,15 @@ class GuardWorkflowTests(unittest.TestCase):
         data = self.workflow()
         self.assertEqual(data["defaults"], {"run": {"shell": "bash"}})
         steps = data["jobs"]["unit-tests"]["steps"]
-        self.assertEqual([step.get("name") for step in steps], ["Check out the repository", "Run the offline tests"])
-        self.assertIn("unittest discover", steps[1]["run"])
+        self.assertEqual([step.get("name") for step in steps], ["Check out the repository", "Lint the workflows", "Install PyYAML when the runner lacks it", "Run the offline tests"])
+        self.assertIn("unittest discover", steps[3]["run"])
+
+    def test_the_workflow_linter_is_pinned_by_version_and_checksum(self):
+        step = next(s for s in self.workflow()["jobs"]["unit-tests"]["steps"] if s["name"] == "Lint the workflows")
+        self.assertRegex(step["env"]["ACTIONLINT_VERSION"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(step["env"]["ACTIONLINT_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertIn("sha256sum --check", step["run"])
+        self.assertLess(step["run"].index("sha256sum --check"), step["run"].index("tar -xzf"), "the archive is checked before it is unpacked")
 
 
 if __name__ == "__main__":
