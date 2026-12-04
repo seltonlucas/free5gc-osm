@@ -9,8 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 from .odim_context import normalize_event, config_value
-from .odim_guard import SSHProbe, select_target, wait_for_ready, rewrite_kubeconfig
-from .odim_dispatch import build_payload, post_dispatch, DispatchRejected, DispatchUncertain
+from .odim_guard import SSHProbe, wait_for_ready, rewrite_kubeconfig
 
 def ssh_via():
     # Jump alias for the node SSH connections: "proxy" by default, "qemu" for the second hop through the libvirt host.
@@ -45,17 +44,12 @@ def main(argv=None):
     parser.add_argument("--context", required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     context_parser = commands.add_parser("context")
-    context_parser.add_argument("stage", choices=["p1", "p2"])
+    context_parser.add_argument("stage", choices=["p2"])
     gate_parser = commands.add_parser("gate")
     gate_parser.add_argument("--report", required=True)
-    gate_parser.add_argument("--terraform-output")
     gate_parser.add_argument("--interval", type=float, default=5)
     config_parser = commands.add_parser("config")
     config_parser.add_argument("--output", required=True)
-    commands.add_parser("plan")
-    dispatch_parser = commands.add_parser("dispatch")
-    dispatch_parser.add_argument("--readiness-report", required=True)
-    dispatch_parser.add_argument("--report", required=True)
     kubeconfig_parser = commands.add_parser("kubeconfig")
     kubeconfig_parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
@@ -66,10 +60,8 @@ def main(argv=None):
                 event = json.load(stream)
             context = normalize_event(args.stage, os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_RUN_ID"], os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
             write_json(args.context, context)
-            fields = ["experiment_id", "run_id", "run_attempt", "cluster_ip", "cluster_name", "cluster_user", "minimum_ready_nodes", "readiness_timeout_s", "free5gc_ref"]
-            metadata = {"ODIM_" + key.upper(): context[key] for key in fields if key in context}
-            metadata["ODIM_DISPATCH_FREE5GC"] = "true" if context.get("dispatch_free5gc") is True else "false"
-            export_env(metadata)
+            fields = ["experiment_id", "run_id", "run_attempt", "cluster_ip", "cluster_name", "cluster_user", "minimum_ready_nodes", "readiness_timeout_s"]
+            export_env({"ODIM_" + key.upper(): context[key] for key in fields})
             print(json.dumps({"stage": context["stage"], "experiment_id": context["experiment_id"], "status": "validated"}))
             return 0
         with open(args.context, encoding="utf-8") as stream:
@@ -86,23 +78,8 @@ def main(argv=None):
             document = rewrite_kubeconfig(json.loads(response.stdout), context["cluster_ip"])
             write_json(args.output, document)
             return 0
-        if args.command == "dispatch":
-            return run_dispatch(args, context)
-        if args.command == "plan":
-            if context["stage"] != "p1":
-                raise ValueError("plan belongs to P1")
-            variables = context["terraform"]
-            if variables["mode"] == "json":
-                path = Path(args.context).parent / "odim.tfvars.json"
-                write_json(path, variables["value"])
-                argument = "-var-file=" + str(path)
-            elif variables["mode"] == "hcl":
-                argument = "-var=" + variables["value"]
-            else:
-                raise ValueError("invalid Terraform input mode")
-            return subprocess.run(["terraform", "plan", argument, "-no-color", "-input=false", "-out=tfplan"]).returncode
         if args.command == "config":
-            data = base64.b64decode(config_value(context["config_base64"], True), validate=True)
+            data = base64.b64decode(config_value(context["config_base64"]), validate=True)
             descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(descriptor, "wb") as stream:
                 stream.write(data)
@@ -144,13 +121,7 @@ def run_gate(args, context):
         "observed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     write_json(args.report, base)
-    if context["stage"] == "p1":
-        if not args.terraform_output:
-            raise ValueError("P1 readiness requires the observed Terraform output")
-        with open(args.terraform_output, encoding="utf-8") as stream:
-            target = select_target(json.load(stream), context["cluster_ip"], context["cluster_name"])
-    else:
-        target = {"address": context["cluster_ip"], "name": context["cluster_name"]}
+    target = {"address": context["cluster_ip"], "name": context["cluster_name"]}
     probe = SSHProbe(target["address"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], via=ssh_via(), identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
     result = wait_for_ready(probe, timeout=context["readiness_timeout_s"], interval=args.interval, consecutive=3)
     report = {
@@ -183,44 +154,6 @@ def run_gate(args, context):
         "elapsed_s": report["elapsed_s"],
     }))
     return 0 if result["ready"] else 124
-
-
-
-def run_dispatch(args, context):
-    report = {
-        "schema_version": 1,
-        "phase": "dispatch",
-        "experiment_id": context.get("experiment_id"),
-        "producer_run_id": context.get("run_id"),
-        "producer_run_attempt": context.get("run_attempt"),
-        "observed_at_utc": datetime.now(timezone.utc).isoformat(),
-    }
-    if context.get("dispatch_free5gc") is not True:
-        report["status"] = "disabled"
-        write_json(args.report, report)
-        return 0
-    try:
-        with open(args.readiness_report, encoding="utf-8") as stream:
-            readiness = json.load(stream)
-        payload = build_payload(context, readiness)
-        result = post_dispatch(payload, os.environ.get("ODIM_DISPATCH_TOKEN", ""))
-        report.update(result)
-        code = 0
-    except DispatchRejected:
-        report.update({"status": "rejected", "reason": "remote_rejected_dispatch"})
-        code = 1
-    except DispatchUncertain as error:
-        report.update({"status": "unknown", "reason": "reconcile_target_before_resending"})
-        if error.workflow_run_id is not None:
-            report.update({"workflow_run_id": error.workflow_run_id, "target_repository": error.target_repository, "target_ref": error.target_ref})
-        code = 1
-    except (ValueError, KeyError, TypeError, OSError):
-        report.update({"status": "blocked", "reason": "readiness_or_dispatch_configuration_invalid"})
-        code = 2
-    write_json(args.report, report)
-    print(json.dumps(report))
-    return code
-
 
 
 if __name__ == "__main__":
