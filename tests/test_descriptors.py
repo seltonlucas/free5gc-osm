@@ -218,5 +218,20 @@ class DescriptorPairTests(unittest.TestCase):
         self.report(problems)
 
 
+class UserPlaneTests(unittest.TestCase):
+    def test_the_upf_of_the_deployed_core_forwards_ipv4(self):
+        """Calico leaves IPv4 forwarding off in pods and /proc/sys is read-only in an unprivileged container: without
+        both settings the UPF drops every UE packet between upfgtp and n6, although registration and sessions work."""
+        params = read_yaml(ROOT / CATALOGUE_DIRECTORY / "params.yaml")
+        kdu = params["additionalParamsForVnf"][0]["additionalParamsForKdu"][0]
+        upf = kdu["additionalParams"]["free5gc-upf"]["upf"]
+        self.assertIs(upf["securityContext"]["privileged"], True)
+        commands = upf["configmap"]["wrapperAdditionalCommands"]
+        # The chart appends this value to the end of the line before it (toYaml | indent 2), a comment: only a block
+        # scalar puts the command on a line of its own.
+        self.assertIn("\n", commands)
+        self.assertIn("echo 1 > /proc/sys/net/ipv4/ip_forward", commands.splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

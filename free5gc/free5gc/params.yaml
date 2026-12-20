@@ -221,6 +221,13 @@ additionalParamsForVnf:
          
           free5gc-upf:
             upf:
+              # The UPF forwards UE traffic from upfgtp to n6. Calico leaves IPv4 forwarding off in pods, and
+              # /proc/sys is read-only in an unprivileged container, so the wrapper turns it on in a privileged one.
+              securityContext:
+                privileged: true
+              configmap:
+                wrapperAdditionalCommands: |
+                  echo 1 > /proc/sys/net/ipv4/ip_forward
               # network paramters
               n3if:  # GTP-U
                 ipAddress: 10.100.50.233
