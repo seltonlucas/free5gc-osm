@@ -252,8 +252,9 @@ additionalParamsForVnf:
             useStatefulSet: true
             auth:
               enabled: false
+            # No volume: a claim outlives the release, and a core deployed again would read the old core's NRF records.
             persistence:
-              size: 6Gi
+              enabled: false
               mountPath: /bitnami/mongodb/data/db/
             service:
               name: mongodb
