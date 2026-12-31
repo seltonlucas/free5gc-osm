@@ -86,3 +86,5 @@ A timeout exits 124 and any other error exits non-zero. `metrics/ns-readiness.js
 | 409 or "already exists" for the VIM or the cluster | An earlier experiment with the same `cluster_name` was not torn down. | Run [teardown](teardown.md), or use a new name. |
 | The monitor times out | The NS is stuck. Look at `ns-readiness.json`; the usual cause is a VM with too few vCPUs (the core needs 4). | Tear down with `force`, then rerun. |
 | The gate fails | See the readiness reasons in the P1 pipeline guide. | |
+| Every UE is rejected with `CONGESTION` although all pods run | The NRF was stopped without the `preStop` hook of `params.yaml` and deleted its registry. | Restart the functions; each registers when it starts. |
+| UEs register but get no session, and the AMF logs `NSSelection Get Error[400, Bad Request]` | The AMF registered while the NRF had no database, and has no ID. | Restart the AMF. To replace all pods, begin with MongoDB, then the NRF, then the rest. |
