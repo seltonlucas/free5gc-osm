@@ -272,7 +272,14 @@ additionalParamsForVnf:
               enabled: false
             nrf:
               image:
-                pullPolicy: IfNotPresent
+                # At a normal stop the NRF deletes its registry, and the other functions register only once, when they
+                # start. The hook ends it before that. The chart has no value for hooks, but prints this text in the container.
+                pullPolicy: |-
+                  IfNotPresent
+                          lifecycle:
+                            preStop:
+                              exec:
+                                command: ["kill", "-QUIT", "1"]
 
           # This section can be used to override the default values in the MongoDB chart
           mongodb:

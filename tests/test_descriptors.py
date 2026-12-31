@@ -256,7 +256,13 @@ class DeployedCoreTests(unittest.TestCase):
                 name = flag[len("deploy"):].lower()
                 chart = values["mongodb"] if name == "mongodb" else values["free5gc-" + name][name]
                 with self.subTest(function=name):
-                    self.assertEqual(chart["image"]["pullPolicy"], "IfNotPresent")
+                    self.assertEqual(self.container(chart)["imagePullPolicy"], "IfNotPresent")
+
+    def test_the_nrf_keeps_its_registry_when_its_pod_is_replaced(self):
+        """At a normal stop the NRF deletes its registry, and the functions register only once, when they start. SIGQUIT ends
+        it before that. SIGKILL would not: a process cannot kill the first process of its own container."""
+        hook = self.container(self.core_values()["free5gc-nrf"]["nrf"])["lifecycle"]["preStop"]
+        self.assertEqual(hook, {"exec": {"command": ["kill", "-QUIT", "1"]}})
 
     def test_the_upf_starts_again_after_a_crash(self):
         """A UPF that is killed leaves its device in the network namespace of the pod, where the next one cannot create it."""
@@ -276,6 +282,11 @@ class DeployedCoreTests(unittest.TestCase):
         The service of the chart publishes only 2122. A headless service leads to the pod itself, with all its ports."""
         service = yaml.safe_load("type: " + self.core_values()["global"]["webui"]["service"]["type"].replace("\n  ", "\n"))
         self.assertEqual(service, {"type": "ClusterIP", "clusterIP": "None"})
+
+    @staticmethod
+    def container(chart):
+        """What the chart prints from its pull policy on. Its templates put this text in the container, indented by 8 spaces."""
+        return yaml.safe_load("imagePullPolicy: " + chart["image"]["pullPolicy"].replace("\n        ", "\n"))
 
     def database_values(self):
         return self.core_values()["mongodb"]
