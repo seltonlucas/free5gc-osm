@@ -4,7 +4,7 @@ An experiment leaves things in two places, and two pipelines remove them. Order 
 
 | What | Lives in | Removed by |
 |---|---|---|
-| Namespace, Helm release, pods | the cluster VM | OSM, when the NS instance is terminated |
+| Namespace, Helm release, pods and the core's database | the cluster VM | OSM, when the NS instance is terminated |
 | NS instance, cluster registration, VIM account | OSM | the workflow `OSM teardown` (this guide) |
 | Descriptors (NSD, VNFD) and the Helm repository | OSM, shared by all experiments | the same workflow, only with `remove_catalogue` |
 | The cluster VM, its pool and volumes | the libvirt host | P1 (`destroy_after`) or `ODIM VM cleanup` |

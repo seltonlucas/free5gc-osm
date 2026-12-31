@@ -232,13 +232,25 @@ class DeployedCoreTests(unittest.TestCase):
         self.assertIn("\n", commands)
         self.assertIn("echo 1 > /proc/sys/net/ipv4/ip_forward", commands.splitlines())
 
-    def test_the_core_database_goes_with_the_release(self):
-        """Uninstalling the release keeps a StatefulSet's volume claims, and Kubernetes 1.26 (MicroK8s on the VIMs) does not
-        apply a retention policy. A core deployed again on the same VM then reads the NRF records of the removed core and
-        sends the AMF to an AUSF that no longer exists, so registration fails. MongoDB therefore keeps no volume."""
+    def test_the_core_database_outlives_its_pod_and_goes_with_the_release(self):
+        """Data kept in the pod is lost when Kubernetes evicts it: the NRF then lists no function although every pod runs.
+        The claim of a StatefulSet stays after the release: a core deployed again on the same VM reads the NRF records of
+        the removed core and sends the AMF to an AUSF that no longer exists. Only a Deployment's claim is in the release."""
+        values = self.database_values()
+        self.assertIs(values["persistence"]["enabled"], True)
+        self.assertIs(values["useStatefulSet"], False)
+        # Two MongoDB processes cannot share a data directory: the old pod has to stop before the new one starts.
+        self.assertEqual(values["updateStrategy"], {"type": "Recreate"})
+
+    def test_the_core_database_logs_to_standard_output(self):
+        """The chart hides the image's link to standard output, so the health probes write about 77 MB a day to a file that
+        counts towards the pod's storage limit (1 GiB). Kubernetes rotates standard output and evicts a pod that is full."""
+        self.assertIn("--logpath=/dev/stdout", self.database_values().get("extraFlags", []))
+
+    @staticmethod
+    def database_values():
         params = read_yaml(ROOT / CATALOGUE_DIRECTORY / "params.yaml")
-        values = params["additionalParamsForVnf"][0]["additionalParamsForKdu"][0]["additionalParams"]
-        self.assertIs(values["mongodb"]["persistence"]["enabled"], False)
+        return params["additionalParamsForVnf"][0]["additionalParamsForKdu"][0]["additionalParams"]["mongodb"]
 
 
 if __name__ == "__main__":
