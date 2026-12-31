@@ -17,6 +17,13 @@ additionalParamsForVnf:
                 nodePort: "30800"
             sbi:
               scheme: http
+            # The CHF sends its records to the WebUI by FTP, whose data ports (2123-2130) the chart's service does not
+            # publish. A headless service leads to the pod itself, with all its ports.
+            webui:
+              service:
+                type: |-
+                  ClusterIP
+                    clusterIP: None
             amf:
               n2if:  # NGAP
                 ipAddress: 10.100.50.249
@@ -94,15 +101,34 @@ additionalParamsForVnf:
           deployUpf: true
           deployWebui: true
           deployDbPython: true
-          
+
+          # The chart's default, Always, makes every restart of a function wait for the registry.
+          free5gc-amf: {amf: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-ausf: {ausf: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-chf: {chf: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-dbpython: {dbpython: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-nef: {nef: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-nssf: {nssf: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-pcf: {pcf: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-udm: {udm: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-udr: {udr: {image: {pullPolicy: IfNotPresent}}}
+          free5gc-webui: {webui: {image: {pullPolicy: IfNotPresent}}}
+
           free5gc-smf:
             smf:
+              image:
+                pullPolicy: IfNotPresent
               configuration:
                 serviceNameList: |-
                     - nsmf-pdusession
                     - nsmf-event-exposure
                     - nsmf-oam
-                configuration: |-
+                # With a heartbeat the SMF notices that the UPF restarted. The chart has no value for it, but prints this
+                # text right after its pfcp block: the lines with two more spaces belong to that block.
+                configuration: |2-
+                    heartbeatInterval: 1s
+                    assocFailRetryInterval: 1s
+                    assocFailAlertInterval: 10s
                   smfName: SMF
                   snssaiInfos:
                     - sNssai:
@@ -221,13 +247,17 @@ additionalParamsForVnf:
          
           free5gc-upf:
             upf:
+              image:
+                pullPolicy: IfNotPresent
               # The UPF forwards UE traffic from upfgtp to n6. Calico leaves IPv4 forwarding off in pods, and
               # /proc/sys is read-only in an unprivileged container, so the wrapper turns it on in a privileged one.
+              # A UPF that was killed leaves its device behind, and the next one cannot create it.
               securityContext:
                 privileged: true
               configmap:
                 wrapperAdditionalCommands: |
                   echo 1 > /proc/sys/net/ipv4/ip_forward
+                  ip link delete upfgtp 2> /dev/null || true
               # network paramters
               n3if:  # GTP-U
                 ipAddress: 10.100.50.233
@@ -240,6 +270,16 @@ additionalParamsForVnf:
           free5gc-nrf:
             db:
               enabled: false
+            nrf:
+              image:
+                # At a normal stop the NRF deletes its registry, and the other functions register only once, when they
+                # start. The hook ends it before that. The chart has no value for hooks, but prints this text in the container.
+                pullPolicy: |-
+                  IfNotPresent
+                          lifecycle:
+                            preStop:
+                              exec:
+                                command: ["kill", "-QUIT", "1"]
 
           # This section can be used to override the default values in the MongoDB chart
           mongodb:

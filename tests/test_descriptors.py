@@ -247,10 +247,54 @@ class DeployedCoreTests(unittest.TestCase):
         counts towards the pod's storage limit (1 GiB). Kubernetes rotates standard output and evicts a pod that is full."""
         self.assertIn("--logpath=/dev/stdout", self.database_values().get("extraFlags", []))
 
+    def test_a_function_restarts_without_asking_the_registry(self):
+        """The chart pulls every image again at each start of a container: a crashed function then waits for the registry,
+        and stays down while the registry cannot be reached."""
+        values = self.core_values()
+        for flag, deployed in values.items():
+            if flag.startswith("deploy") and deployed:
+                name = flag[len("deploy"):].lower()
+                chart = values["mongodb"] if name == "mongodb" else values["free5gc-" + name][name]
+                with self.subTest(function=name):
+                    self.assertEqual(self.container(chart)["imagePullPolicy"], "IfNotPresent")
+
+    def test_the_nrf_keeps_its_registry_when_its_pod_is_replaced(self):
+        """At a normal stop the NRF deletes its registry, and the functions register only once, when they start. SIGQUIT ends
+        it before that. SIGKILL would not: a process cannot kill the first process of its own container."""
+        hook = self.container(self.core_values()["free5gc-nrf"]["nrf"])["lifecycle"]["preStop"]
+        self.assertEqual(hook, {"exec": {"command": ["kill", "-QUIT", "1"]}})
+
+    def test_the_upf_starts_again_after_a_crash(self):
+        """A UPF that is killed leaves its device in the network namespace of the pod, where the next one cannot create it."""
+        commands = self.core_values()["free5gc-upf"]["upf"]["configmap"]["wrapperAdditionalCommands"]
+        self.assertIn("ip link delete upfgtp 2> /dev/null || true", commands.splitlines())
+
+    def test_the_smf_notices_that_the_upf_restarted(self):
+        """Without a heartbeat the SMF sets up its association once and then sends sessions to a UPF that does not know it.
+        The chart has no value for it, but prints this text right after its pfcp block, so that the lines with two more
+        spaces belong to that block."""
+        smf = yaml.safe_load("pfcp:\n  nodeID: 192.0.2.1\n" + self.core_values()["free5gc-smf"]["smf"]["configuration"]["configuration"])
+        self.assertEqual(smf["pfcp"], {"nodeID": "192.0.2.1", "heartbeatInterval": "1s", "assocFailRetryInterval": "1s", "assocFailAlertInterval": "10s"})
+        self.assertEqual(smf["smfName"], "SMF")
+
+    def test_the_chf_reaches_every_port_of_the_billing_server(self):
+        """The CHF sends its records to the WebUI by FTP, which opens a second connection to one of the ports 2123 to 2130.
+        The service of the chart publishes only 2122. A headless service leads to the pod itself, with all its ports."""
+        service = yaml.safe_load("type: " + self.core_values()["global"]["webui"]["service"]["type"].replace("\n  ", "\n"))
+        self.assertEqual(service, {"type": "ClusterIP", "clusterIP": "None"})
+
     @staticmethod
-    def database_values():
+    def container(chart):
+        """What the chart prints from its pull policy on. Its templates put this text in the container, indented by 8 spaces."""
+        return yaml.safe_load("imagePullPolicy: " + chart["image"]["pullPolicy"].replace("\n        ", "\n"))
+
+    def database_values(self):
+        return self.core_values()["mongodb"]
+
+    @staticmethod
+    def core_values():
         params = read_yaml(ROOT / CATALOGUE_DIRECTORY / "params.yaml")
-        return params["additionalParamsForVnf"][0]["additionalParamsForKdu"][0]["additionalParams"]["mongodb"]
+        return params["additionalParamsForVnf"][0]["additionalParamsForKdu"][0]["additionalParams"]
 
 
 if __name__ == "__main__":
