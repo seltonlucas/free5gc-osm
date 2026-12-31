@@ -242,6 +242,11 @@ class DeployedCoreTests(unittest.TestCase):
         # Two MongoDB processes cannot share a data directory: the old pod has to stop before the new one starts.
         self.assertEqual(values["updateStrategy"], {"type": "Recreate"})
 
+    def test_the_core_database_logs_to_standard_output(self):
+        """The chart hides the image's link to standard output, so the health probes write about 77 MB a day to a file that
+        counts towards the pod's storage limit (1 GiB). Kubernetes rotates standard output and evicts a pod that is full."""
+        self.assertIn("--logpath=/dev/stdout", self.database_values().get("extraFlags", []))
+
     @staticmethod
     def database_values():
         params = read_yaml(ROOT / CATALOGUE_DIRECTORY / "params.yaml")

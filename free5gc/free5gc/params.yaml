@@ -259,6 +259,9 @@ additionalParamsForVnf:
             persistence:
               enabled: true
               mountPath: /bitnami/mongodb/data/db/
+            # To a file, the log of the health probes would fill the pod's storage limit and get the pod evicted.
+            extraFlags:
+              - "--logpath=/dev/stdout"
             service:
               name: mongodb
               type: NodePort
