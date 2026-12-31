@@ -249,12 +249,15 @@ additionalParamsForVnf:
               repository: bitnamilegacy/mongodb
               tag: 7.0.9-debian-12-r4     
               pullPolicy: IfNotPresent
-            useStatefulSet: true
+            # The claim of a Deployment is part of the release: the data survives its pod and goes with the core. The claim
+            # of a StatefulSet would stay, and a core deployed again would read the old core's NRF records.
+            useStatefulSet: false
+            updateStrategy:
+              type: Recreate
             auth:
               enabled: false
-            # No volume: a claim outlives the release, and a core deployed again would read the old core's NRF records.
             persistence:
-              enabled: false
+              enabled: true
               mountPath: /bitnami/mongodb/data/db/
             service:
               name: mongodb
